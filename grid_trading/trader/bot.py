@@ -94,6 +94,10 @@ class Config:
     # 日線吞沒（engulf_1d）：開關和自己的流動性門檻（0 = 不設；--min-adv 只管維加斯）
     engulf: bool = True
     engulf_min_adv: float = 0.0
+    # 維加斯空單：最近一次已結算的資金費率為負就不做（空單擁擠、容易被軋）。
+    # 研究（report_funding_rs_20261201.md，事後發現）：負費率空單約 +0.01R、其他空單約 +0.33R，t -4.9；
+    # 2026-12-01 Denny 決定實盤直接加。binance_trader.py 預設開，--allow-neg-funding-short 關掉。查不到費率照做
+    skip_neg_funding_short: bool = False
     # 掛單（maker）：進場改掛限價單在訊號收盤價（只掛單，逾時沒成交完改市價追），止盈改掛限價單。
     # 研究：成本吃掉一半的優勢；訊號收盤後價格 98% 會回到收盤價，掛單每筆約省 0.03R
     maker_entry: bool = False
@@ -510,6 +514,14 @@ class Trader:
         min_adv = self.cfg.engulf_min_adv if sig.strategy == ENGULF else self.cfg.min_adv
         if not reason and min_adv > 0 and adv is not None and adv < min_adv:
             reason = f"近 30 天日均成交額 {adv / 1e4:,.0f} 萬 U，低於門檻 {min_adv / 1e4:,.0f} 萬 U"
+        if not reason and self.cfg.skip_neg_funding_short and sig.strategy == VEGAS and sig.side != LONG:
+            try:
+                rate = self.data.last_funding_rate(sig.symbol)
+            except Exception as e:  # 查不到不擋單（和研究一樣，缺資料的單照做），只印紀錄
+                print(time.strftime("%Y-%m-%d %H:%M:%S"), f"{head}：資金費率查詢失敗，照做（{e}）", flush=True)
+                rate = None
+            if rate is not None and rate < 0:
+                reason = f"資金費率 {rate * 100:.4f}% 為負（空單擁擠）"
         if not reason and self.paused():
             reason = f"已暫停開新倉（pause 或 pause-{self.cfg.mode} 檔存在）"
         if not reason and not can_open(len(self.store.positions), self.cfg.rules):

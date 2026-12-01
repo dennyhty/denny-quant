@@ -244,6 +244,10 @@ class BinanceFutures:
     def price(self, symbol: str) -> float:
         return float(self._request("GET", "/fapi/v1/ticker/price", {"symbol": symbol})["price"])
 
+    def last_funding_rate(self, symbol: str) -> float:
+        """最近一次已結算的資金費率（0.0001 = 0.01%），公開資料不用金鑰。"""
+        return float(self._request("GET", "/fapi/v1/premiumIndex", {"symbol": symbol})["lastFundingRate"])
+
     # ---------- 帳戶推播的 listenKey（只要 API 金鑰，不簽名；由即時推送的執行緒呼叫） ----------
     def new_listen_key(self) -> str:
         """取得 listenKey（已經有有效的 key 時幣安回同一個並延長 60 分鐘）。"""
