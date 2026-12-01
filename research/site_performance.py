@@ -8,6 +8,7 @@ python -m research.site_performance                    → web/perf/vegas_backte
 損益記在出場那天。最大回撤只看已平倉（每筆出場後的資金），含未平倉浮動損益的回撤會更深。
 2026-12-01 起和實盤一樣：空單進場前最近一次已結算的資金費率為負就不做（被擋掉的單不佔位子）；
 合約上市前（現貨補長的年份）沒有資金費率，照做。--allow-neg-funding-short 看舊規則。
+另外全市場（當月 CMC 前 100 的永續）三成以上的幣資金費率為負時，空單都不做（research/funding_breadth.py 的 B，2020 起；--market-neg-funding-max 0 關掉）。
 """
 
 from __future__ import annotations
@@ -54,12 +55,23 @@ def neg_funding_short(tr: pd.DataFrame) -> np.ndarray:
     return out
 
 
-def books(source: str, skip_neg_funding_short: bool = True) -> dict[str, pd.DataFrame]:
+def market_block(tr: pd.DataFrame, th: float) -> np.ndarray:
+    """空單進場前最近一次全市場負費率比例 B >= th。沒有 B（2020 以前）記 False。"""
+    from research.funding_breadth import OUT as FB_OUT, attach_b, breadth
+    path = FB_OUT / "fb_breadth.csv.gz"
+    br = pd.read_csv(path, parse_dates=["t"]) if path.exists() else breadth()
+    b = attach_b(tr, br).to_numpy()
+    return (tr["side"].to_numpy() < 0) & (np.nan_to_num(b, nan=0.0) >= th)
+
+
+def books(source: str, skip_neg_funding_short: bool = True, market_max: float = 0.30) -> dict[str, pd.DataFrame]:
     allt = pd.read_csv(f"output/exit_unify_trades_{source}.csv.gz")
     for c in ("time", "exit_t"):
         allt[c] = pd.to_datetime(allt[c], utc=True)
     if skip_neg_funding_short:
         allt = allt[~neg_funding_short(allt)].reset_index(drop=True)
+    if market_max > 0:
+        allt = allt[~market_block(allt, market_max)].reset_index(drop=True)
     live = {iv: per_interval(allt[(allt["interval"] == iv) & (allt["style"] == "2H式")]) for iv in ("4H", "2H")}
     both = pd.concat(live.values(), ignore_index=True)  # 2026-10-20 起同幣同向 2H、4H 兩張都做
     return {k: v.sort_values(["exit_t", "time"]).reset_index(drop=True)
@@ -199,13 +211,15 @@ def main() -> None:
     ap.add_argument("--source", default="binance_ext", choices=["binance", "binance_ext"])
     ap.add_argument("--out", type=Path, default=Path("web/perf/vegas_backtest.json"))
     ap.add_argument("--allow-neg-funding-short", action="store_true", help="舊規則：資金費率為負照樣做空")
+    ap.add_argument("--market-neg-funding-max", type=float, default=0.30, help="全市場負費率比例門檻（0 = 不設）")
     a = ap.parse_args()
-    bk = books(a.source, skip_neg_funding_short=not a.allow_neg_funding_short)
+    bk = books(a.source, skip_neg_funding_short=not a.allow_neg_funding_short, market_max=a.market_neg_funding_max)
     t0 = min(b["time"].min() for b in bk.values()).floor("D")
     t1 = max(b["exit_t"].max() for b in bk.values()).floor("D")
     days = pd.date_range(t0, t1, freq="D")
     btc = btc_daily(days)
-    out = {"source": a.source, "risk": RISK, "skip_neg_funding_short": not a.allow_neg_funding_short, "generated": str(pd.Timestamp.now(tz="UTC").date()),
+    out = {"source": a.source, "risk": RISK, "skip_neg_funding_short": not a.allow_neg_funding_short,
+           "market_neg_funding_max": a.market_neg_funding_max, "generated": str(pd.Timestamp.now(tz="UTC").date()),
            "dates": [str(d.date()) for d in days], "books": {}}
     btc_norm = (btc / btc.dropna().iloc[0] - 1) * 100 if btc.notna().any() else btc
     out["btc_pct"] = [None if pd.isna(v) else round(float(v), 1) for v in btc_norm]

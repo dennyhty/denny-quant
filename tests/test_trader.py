@@ -1997,3 +1997,34 @@ def test_funding_filter_off_by_default(tmp_path):
     tr = Trader(cfg, ex, LiveBroker(ex, ex, cfg), Notifier("test", sink=[]), {"XUSDT": F})
     tr.try_open(make_signal(side=SHORT))
     assert len(tr.store.positions) == 1
+
+
+def _breadth_trader(tmp_path, rates, coins=30):
+    ex = FakeExchange()
+    ex.last_funding_rate = lambda symbol: 0.0001
+    ex.funding_rates = lambda: rates
+    cfg = Config(mode="testnet", state_dir=tmp_path, coins=["X"], skip_neg_funding_short=True, market_neg_funding_max=0.3)
+    sink = []
+    tr = Trader(cfg, ex, LiveBroker(ex, ex, cfg), Notifier("test", sink=sink), {"XUSDT": F})
+    tr.symbols = {f"C{i}USDT": f"C{i}" for i in range(coins)} | {"XUSDT": "X"}
+    return tr, sink
+
+
+def test_market_wide_negative_funding_blocks_shorts(tmp_path):
+    rates = {f"C{i}USDT": (-0.0001 if i < 12 else 0.0001) for i in range(30)}   # 12/30 = 40%
+    tr, sink = _breadth_trader(tmp_path, rates)
+    tr.try_open(make_signal(side=SHORT))
+    assert not tr.store.positions and "全市場 40%" in sink[-1]
+    tr.try_open(make_signal(side=LONG, t=T0 + pd.Timedelta(hours=2)))           # 多單照做
+    assert len(tr.store.positions) == 1
+
+
+def test_market_wide_below_threshold_or_too_few_coins(tmp_path):
+    rates = {f"C{i}USDT": (-0.0001 if i < 6 else 0.0001) for i in range(30)}    # 20%
+    tr, _ = _breadth_trader(tmp_path, rates)
+    tr.try_open(make_signal(side=SHORT))
+    assert len(tr.store.positions) == 1
+    rates2 = {f"C{i}USDT": -0.0001 for i in range(10)}                          # 只有 10 個幣有費率：不判斷
+    tr2, _ = _breadth_trader(tmp_path / "b", rates2)
+    tr2.try_open(make_signal(side=SHORT))
+    assert len(tr2.store.positions) == 1
