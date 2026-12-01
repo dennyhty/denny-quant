@@ -6,6 +6,8 @@ python -m research.site_performance                    → web/perf/vegas_backte
 規則和實盤一樣：4H、2H 都用 1/3/5R 各平 1/4、TP1 後保本、TP2 後移到 TP1、最後 1/4 追蹤 3 ATR；
 合併帳戶 2H、4H 各自做（2026-10-20 起同幣同向兩張都做，同一週期同一個幣同時只一張）。每筆 0.25% 風險，每邊手續費 0.05%，沒算滑價和資金費率。
 損益記在出場那天。最大回撤只看已平倉（每筆出場後的資金），含未平倉浮動損益的回撤會更深。
+2026-12-01 起和實盤一樣：空單進場前最近一次已結算的資金費率為負就不做（被擋掉的單不佔位子）；
+合約上市前（現貨補長的年份）沒有資金費率，照做。--allow-neg-funding-short 看舊規則。
 """
 
 from __future__ import annotations
@@ -24,10 +26,40 @@ RISK = 0.0025
 BOOKS = ("4H+2H", "4H", "2H")
 
 
-def books(source: str) -> dict[str, pd.DataFrame]:
+def _funding_path(coin: str):
+    from grid_trading.costs import FUNDING_CACHE_DIR
+    for sym in (f"{coin}USDT", f"1000{coin}USDT", f"1000000{coin}USDT", f"1M{coin}USDT"):
+        p = FUNDING_CACHE_DIR / f"{sym}.csv.gz"
+        if p.exists():
+            return p
+    return None
+
+
+def neg_funding_short(tr: pd.DataFrame) -> np.ndarray:
+    """空單進場時（time）最近一次已結算的資金費率 < 0（和實盤一樣只看正負號）。沒有資料的記 False（照做）。"""
+    from grid_trading.costs import _load_funding
+    out = np.zeros(len(tr), dtype=bool)
+    sh = tr["side"].to_numpy() < 0
+    for coin, idx in tr[sh].groupby("coin").indices.items():
+        rows = np.flatnonzero(sh)[idx]
+        p = _funding_path(coin)
+        if p is None:
+            continue
+        f = _load_funding(p).sort_values("time")
+        ft = f["time"].to_numpy(dtype="datetime64[ns]")
+        t = tr["time"].iloc[rows].to_numpy(dtype="datetime64[ns]")
+        k = np.searchsorted(ft, t, side="right") - 1
+        ok = (k >= 0) & ((t - ft[np.maximum(k, 0)]) <= np.timedelta64(24, "h"))
+        out[rows] = ok & (f["rate"].to_numpy()[np.maximum(k, 0)] < 0)
+    return out
+
+
+def books(source: str, skip_neg_funding_short: bool = True) -> dict[str, pd.DataFrame]:
     allt = pd.read_csv(f"output/exit_unify_trades_{source}.csv.gz")
     for c in ("time", "exit_t"):
         allt[c] = pd.to_datetime(allt[c], utc=True)
+    if skip_neg_funding_short:
+        allt = allt[~neg_funding_short(allt)].reset_index(drop=True)
     live = {iv: per_interval(allt[(allt["interval"] == iv) & (allt["style"] == "2H式")]) for iv in ("4H", "2H")}
     both = pd.concat(live.values(), ignore_index=True)  # 2026-10-20 起同幣同向 2H、4H 兩張都做
     return {k: v.sort_values(["exit_t", "time"]).reset_index(drop=True)
@@ -166,13 +198,14 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", default="binance_ext", choices=["binance", "binance_ext"])
     ap.add_argument("--out", type=Path, default=Path("web/perf/vegas_backtest.json"))
+    ap.add_argument("--allow-neg-funding-short", action="store_true", help="舊規則：資金費率為負照樣做空")
     a = ap.parse_args()
-    bk = books(a.source)
+    bk = books(a.source, skip_neg_funding_short=not a.allow_neg_funding_short)
     t0 = min(b["time"].min() for b in bk.values()).floor("D")
     t1 = max(b["exit_t"].max() for b in bk.values()).floor("D")
     days = pd.date_range(t0, t1, freq="D")
     btc = btc_daily(days)
-    out = {"source": a.source, "risk": RISK, "generated": str(pd.Timestamp.now(tz="UTC").date()),
+    out = {"source": a.source, "risk": RISK, "skip_neg_funding_short": not a.allow_neg_funding_short, "generated": str(pd.Timestamp.now(tz="UTC").date()),
            "dates": [str(d.date()) for d in days], "books": {}}
     btc_norm = (btc / btc.dropna().iloc[0] - 1) * 100 if btc.notna().any() else btc
     out["btc_pct"] = [None if pd.isna(v) else round(float(v), 1) for v in btc_norm]
