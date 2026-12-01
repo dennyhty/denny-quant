@@ -227,7 +227,7 @@
       : `<div class="row-between"><h3>維加斯順勢 <span class="chip tag-chip">實盤規則回測</span></h3>
           <div class="seg small">${Object.keys(data.books).map((k) => `<button data-book="${k}" class="${k === book ? "on" : ""}">${k === "4H+2H" ? "4H+2H 實盤" : k}</button>`).join("")}</div></div>
         <p class="muted">${m.start} ~ ${m.end}，${m.coins} 個幣，幣安合約（上市前接現貨）。每筆風險 ${(data.risk * 100).toFixed(2)}%，
-          含手續費每邊 0.05%，<b>沒算滑價和資金費率</b>。這是用現在的規則回頭算，不是實際成交。</p>`;
+          含手續費每邊 0.05%，<b>沒算滑價和資金費率</b>。${data.skip_neg_funding_short ? "2026-12-01 起和實盤一樣：資金費率為負時不做空" + (data.market_neg_funding_max ? `，全市場 ${Math.round(data.market_neg_funding_max * 100)}% 以上的幣資金費率為負時也不做空` : "") + "。" : ""}這是用現在的規則回頭算，不是實際成交。</p>`;
     const name = engulf ? "日線吞沒" : `維加斯 ${book}`;
     const caveats = engulf ? `
         <li>這個策略沒有通過驗證門檻（嚴格 t 2.8，門檻 4.05），吞沒 K 本身也沒有明顯贏過「剛交叉後隨機進場」。</li>
@@ -237,7 +237,8 @@
         <li>沒算滑價和資金費率；每邊多 0.05% 滑價每筆約少 0.04R，2026 年的優勢會接近 0。</li>
         <li>同一天很多幣同方向出訊號，其實是同一個賭注；t 值已經用「同日同向算一群」算過。</li>
         <li>規則是看過 2020 ~ 2026 的資料後定的（RSI 範圍、出場、ADX），全期數字偏樂觀；2024 年後和最近一年比較接近實際。</li>
-        <li>2017 ~ 2019 年用現貨補，當時能交易的幣只有 10 ~ 20 個。</li>`;
+        <li>2017 ~ 2019 年用現貨補，當時能交易的幣只有 10 ~ 20 個。</li>
+        <li>「全市場負費率比例」那條有事先登記並通過；「單幣資金費率為負不做空」是看過資料後才發現的（事後發現，2026-12-01 加進實盤），全期數字因此再偏樂觀一點；合約上市前沒有資金費率，那幾年照做。</li>`;
     el.innerHTML = `
       <div class="panel">
         ${head}

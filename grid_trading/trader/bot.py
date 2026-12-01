@@ -94,6 +94,14 @@ class Config:
     # 日線吞沒（engulf_1d）：開關和自己的流動性門檻（0 = 不設；--min-adv 只管維加斯）
     engulf: bool = True
     engulf_min_adv: float = 0.0
+    # 維加斯空單：最近一次已結算的資金費率為負就不做（空單擁擠、容易被軋）。
+    # 研究（report_funding_rs_20261201.md，事後發現）：負費率空單約 +0.01R、其他空單約 +0.33R，t -4.9；
+    # 2026-12-01 Denny 決定實盤直接加。binance_trader.py 預設開，--allow-neg-funding-short 關掉。查不到費率照做
+    skip_neg_funding_short: bool = False
+    # 全市場：幣池裡資金費率為負的幣占比 >= 這個數字時，所有維加斯空單都不做（空單普遍擁擠，容易整體軋空）；0 = 不設。
+    # 研究（report_funding_breadth_20261201.md，事先登記 S30）：被擋的空單 +0.05R、留下的 +0.45R，t -3.56，樣本內外都成立。
+    # 2026-12-01 Denny 決定上線，binance_trader.py 預設 0.30。幣池少於 20 個幣有費率、或查不到時不擋
+    market_neg_funding_max: float = 0.0
     # 掛單（maker）：進場改掛限價單在訊號收盤價（只掛單，逾時沒成交完改市價追），止盈改掛限價單。
     # 研究：成本吃掉一半的優勢；訊號收盤後價格 98% 會回到收盤價，掛單每筆約省 0.03R
     maker_entry: bool = False
@@ -356,6 +364,7 @@ class Trader:
         self.symbols = {}
         self._coins_month: str | None = None
         self._coins_warned: str | None = None
+        self._breadth: tuple[float, float | None, int] | None = None  # (查詢時間, 負費率占比, 幣數)
         if cfg.auto_coins:
             self.refresh_coins(announce=False)
         else:
@@ -503,6 +512,20 @@ class Trader:
             self.store.processed[key] = int(close.timestamp() * 1000)
             self.store.save()
 
+    def market_neg_funding(self) -> tuple[float | None, int]:
+        """幣池裡最近一次資金費率為負的比例（5 分鐘內重用）。查不到或不到 20 個幣回 (None, 幣數)。"""
+        now = time.time()
+        if self._breadth is None or now - self._breadth[0] > 300:
+            try:
+                rates = self.data.funding_rates()
+                vals = [rates[s] for s in self.symbols if s in rates]
+                share = (sum(v < 0 for v in vals) / len(vals)) if len(vals) >= 20 else None
+                self._breadth = (now, share, len(vals))
+            except Exception as e:  # 查不到不擋單
+                print(time.strftime("%Y-%m-%d %H:%M:%S"), f"全市場資金費率查詢失敗，照做（{e}）", flush=True)
+                return None, 0
+        return self._breadth[1], self._breadth[2]
+
     def try_open(self, sig: Signal) -> None:
         head = f"{_pair(sig.symbol)} {_slot(sig.strategy, sig.interval)} {_side_text(sig.side)}訊號 @ {sig.price:.6g}"
         reason = self.blocked(sig)
@@ -510,6 +533,19 @@ class Trader:
         min_adv = self.cfg.engulf_min_adv if sig.strategy == ENGULF else self.cfg.min_adv
         if not reason and min_adv > 0 and adv is not None and adv < min_adv:
             reason = f"近 30 天日均成交額 {adv / 1e4:,.0f} 萬 U，低於門檻 {min_adv / 1e4:,.0f} 萬 U"
+        if not reason and self.cfg.skip_neg_funding_short and sig.strategy == VEGAS and sig.side != LONG:
+            try:
+                rate = self.data.last_funding_rate(sig.symbol)
+            except Exception as e:  # 查不到不擋單（和研究一樣，缺資料的單照做），只印紀錄
+                print(time.strftime("%Y-%m-%d %H:%M:%S"), f"{head}：資金費率查詢失敗，照做（{e}）", flush=True)
+                rate = None
+            if rate is not None and rate < 0:
+                reason = f"資金費率 {rate * 100:.4f}% 為負（空單擁擠）"
+        if not reason and self.cfg.market_neg_funding_max > 0 and sig.strategy == VEGAS and sig.side != LONG:
+            share, n = self.market_neg_funding()
+            if share is not None and share >= self.cfg.market_neg_funding_max:
+                reason = (f"全市場 {share:.0%} 的幣資金費率為負（{n} 個幣，門檻 {self.cfg.market_neg_funding_max:.0%}），"
+                          f"空單普遍擁擠")
         if not reason and self.paused():
             reason = f"已暫停開新倉（pause 或 pause-{self.cfg.mode} 檔存在）"
         if not reason and not can_open(len(self.store.positions), self.cfg.rules):

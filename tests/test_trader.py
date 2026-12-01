@@ -1959,3 +1959,72 @@ def test_feed_and_report_carry_strategy_with_vegas_default(tmp_path, monkeypatch
     by = rep["books"]["paper"]["by_strategy"]
     assert by["vegas_trend"]["all_time"]["trades"] == 1 and by["engulf_1d"]["all_time"]["mean_r"] == -1.0
     assert "engulf_1d" in to_md(rep)
+
+
+def test_vegas_short_skipped_when_funding_negative(tmp_path):
+    ex = FakeExchange()
+    ex.funding = -0.0002
+    ex.last_funding_rate = lambda symbol: ex.funding
+    cfg = Config(mode="testnet", state_dir=tmp_path, coins=["X"], skip_neg_funding_short=True)
+    sink = []
+    tr = Trader(cfg, ex, LiveBroker(ex, ex, cfg), Notifier("test", sink=sink), {"XUSDT": F})
+    tr.try_open(make_signal(side=SHORT))
+    assert not tr.store.positions
+    assert "不做" in sink[-1] and "資金費率" in sink[-1] and "-0.0200%" in sink[-1]
+    tr.try_open(make_signal(side=LONG, t=T0 + pd.Timedelta(hours=2)))      # 多單不受影響
+    assert len(tr.store.positions) == 1
+    ex.funding = 0.0001
+    tr.try_open(make_signal(side=SHORT, interval="4H", t=T0 + pd.Timedelta(hours=4)))   # 正費率照做
+    assert len(tr.store.positions) == 2
+
+
+def test_funding_lookup_failure_does_not_block_short(tmp_path):
+    ex = FakeExchange()
+
+    def boom(symbol):
+        raise RuntimeError("down")
+    ex.last_funding_rate = boom
+    cfg = Config(mode="testnet", state_dir=tmp_path, coins=["X"], skip_neg_funding_short=True)
+    tr = Trader(cfg, ex, LiveBroker(ex, ex, cfg), Notifier("test", sink=[]), {"XUSDT": F})
+    tr.try_open(make_signal(side=SHORT))
+    assert len(tr.store.positions) == 1
+
+
+def test_funding_filter_off_by_default(tmp_path):
+    ex = FakeExchange()
+    ex.last_funding_rate = lambda symbol: -0.01
+    cfg = Config(mode="testnet", state_dir=tmp_path, coins=["X"])
+    tr = Trader(cfg, ex, LiveBroker(ex, ex, cfg), Notifier("test", sink=[]), {"XUSDT": F})
+    tr.try_open(make_signal(side=SHORT))
+    assert len(tr.store.positions) == 1
+
+
+def _breadth_trader(tmp_path, rates, coins=30):
+    ex = FakeExchange()
+    ex.last_funding_rate = lambda symbol: 0.0001
+    ex.funding_rates = lambda: rates
+    cfg = Config(mode="testnet", state_dir=tmp_path, coins=["X"], skip_neg_funding_short=True, market_neg_funding_max=0.3)
+    sink = []
+    tr = Trader(cfg, ex, LiveBroker(ex, ex, cfg), Notifier("test", sink=sink), {"XUSDT": F})
+    tr.symbols = {f"C{i}USDT": f"C{i}" for i in range(coins)} | {"XUSDT": "X"}
+    return tr, sink
+
+
+def test_market_wide_negative_funding_blocks_shorts(tmp_path):
+    rates = {f"C{i}USDT": (-0.0001 if i < 12 else 0.0001) for i in range(30)}   # 12/30 = 40%
+    tr, sink = _breadth_trader(tmp_path, rates)
+    tr.try_open(make_signal(side=SHORT))
+    assert not tr.store.positions and "全市場 40%" in sink[-1]
+    tr.try_open(make_signal(side=LONG, t=T0 + pd.Timedelta(hours=2)))           # 多單照做
+    assert len(tr.store.positions) == 1
+
+
+def test_market_wide_below_threshold_or_too_few_coins(tmp_path):
+    rates = {f"C{i}USDT": (-0.0001 if i < 6 else 0.0001) for i in range(30)}    # 20%
+    tr, _ = _breadth_trader(tmp_path, rates)
+    tr.try_open(make_signal(side=SHORT))
+    assert len(tr.store.positions) == 1
+    rates2 = {f"C{i}USDT": -0.0001 for i in range(10)}                          # 只有 10 個幣有費率：不判斷
+    tr2, _ = _breadth_trader(tmp_path / "b", rates2)
+    tr2.try_open(make_signal(side=SHORT))
+    assert len(tr2.store.positions) == 1
