@@ -1,6 +1,6 @@
 import time
 
-from grid_trading.signals.engine import Engine, fetch_klines
+from denny_quant.signals.engine import Engine, fetch_klines
 
 
 def _sig(sid_time, interval="2H", events=()):
@@ -54,7 +54,7 @@ def test_binance_klines_page_backwards():
 
 
 def test_fetch_retries_then_marks_incomplete(monkeypatch):
-    import grid_trading.signals.engine as eng_mod
+    import denny_quant.signals.engine as eng_mod
     monkeypatch.setattr(eng_mod.time, "sleep", lambda s: None)
 
     class Flaky:
@@ -149,7 +149,7 @@ def _candles(n, start_ms, bar_ms, price=100.0, highs=None):
 
 
 def test_open_signal_older_than_keep_days_is_still_tracked(tmp_path, monkeypatch):
-    from grid_trading.signals.strategy import Strategy
+    from denny_quant.signals.strategy import Strategy
 
     class Quiet(Strategy):
         name = "vegas_trend"
@@ -184,7 +184,7 @@ def test_open_signal_older_than_keep_days_is_still_tracked(tmp_path, monkeypatch
 def test_open_signal_dropped_by_a_rule_change_is_still_tracked(tmp_path, monkeypatch):
     import pandas as pd
 
-    from grid_trading.signals.strategy import Signal, Strategy
+    from denny_quant.signals.strategy import Signal, Strategy
 
     bar = 14_400_000
     now = int(time.time() * 1000) // bar * bar + 60_000
@@ -222,7 +222,7 @@ def _pos(interval, t, side="LONG", status="OPEN", end=None, market="crypto", sym
 
 def _one_per_coin_engine(tmp_path, intervals=("4H", "2H")):
     import pandas as pd
-    from grid_trading.signals import get
+    from denny_quant.signals import get
     strat = get("vegas_trend")
     strat.one_per_coin = True  # 實盤 2026-10-20 起關掉了，這裡測機制本身
     eng = Engine([strat], [], list(intervals), state_dir=tmp_path)
@@ -286,7 +286,7 @@ def test_signal_that_shows_up_late_on_an_already_scanned_bar_is_skipped(tmp_path
     上一次已經掃過那根 K 線、當時沒有這個訊號的話，不顯示、不推播；剛收盤的新訊號照常出現。"""
     import pandas as pd
 
-    from grid_trading.signals.strategy import Signal, Strategy
+    from denny_quant.signals.strategy import Signal, Strategy
 
     bar = 14_400_000
     now = int(time.time() * 1000) // bar * bar + 60_000

@@ -1,11 +1,11 @@
-"""把研究常用的幣安 K 線一次抓齊／補到最新，存在共用快取（grid_trading/data_cache.py）。
+"""把研究常用的幣安 K 線一次抓齊／補到最新，存在共用快取（denny_quant/data_cache.py）。
 
     python -m research.sync_data                      # TOP100 的 1h、4h（回測最常用）
     python -m research.sync_data --intervals 1h 4h 1d --coins BTC ETH
     python -m research.sync_data --status             # 只看快取現況，不連網
 
 已經是最新的檔案不會連網，所以每個月跑一次就能把全部補到上個月底；回測腳本直接用
-grid_trading.binance_history.fetch_binance / load，不用先跑這支。
+denny_quant.binance_history.fetch_binance / load，不用先跑這支。
 """
 
 from __future__ import annotations
@@ -15,13 +15,13 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 
-from grid_trading.binance_history import fetch_binance
-from grid_trading.data_cache import cache_root, latest_complete_month
-from grid_trading.universe import TOP100
+from denny_quant.binance_history import fetch_binance
+from denny_quant.data_cache import cache_root, latest_complete_month
+from denny_quant.universe import TOP100
 
 
 def status(coins: list[str], intervals: list[str]) -> None:
-    from grid_trading.binance_history import CACHE_DIR
+    from denny_quant.binance_history import CACHE_DIR
 
     latest = latest_complete_month()
     print(f"快取：{cache_root()}（網路上最新月檔：{latest}）")

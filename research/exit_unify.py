@@ -27,9 +27,9 @@ import pandas as pd
 
 import research.entry_research as er
 from research.stop_research import busy_filter, cluster_key, cluster_stats, load_frame
-from grid_trading.signals.strategy import LONG
-from grid_trading.signals.vegas_trend import VegasTrend
-from grid_trading.universe import TOP100
+from denny_quant.signals.strategy import LONG
+from denny_quant.signals.vegas_trend import VegasTrend
+from denny_quant.universe import TOP100
 
 STYLES = {"4H式": ((1.0,), (0.5,), 3.0), "2H式": ((1.0, 3.0, 5.0), (0.25, 0.25, 0.25), 3.0)}
 LIVE_STYLE = {"4H": "4H式", "2H": "2H式"}

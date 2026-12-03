@@ -2,7 +2,7 @@
 
 目的：回答 [report_candidates_20261020.md](report_candidates_20261020.md) 對候選 B（每週橫斷面動能／低波動多空）的兩個疑問：(1) 樣本內只有 2020-23 一個多空循環，太短；(2) 獲利是不是只是「BTC 對沖輸給大型山寨」。用幣安現貨把資料往前補，比較三種對沖：BTC、等權幣池指數、不對沖只做金額中性。成本與 PR #53 相同：手續費每邊 0.05%、依 30 天日均成交額分級的滑價、合約期用幣安歷史資金費率、一週一個標準差 = 帳戶 0.25%。
 
-程式：`grid_trading/spot_pit_universe.py`（現貨時點幣池）、`research/candidates_xsec_ext.py`（接縫面板、三種對沖）、`research/candidates_xsec_ext_run.py`（跑法）；測試 `tests/test_xsec_ext.py`。明細 CSV：`xsec_ext_grid / gate / corr / yearly / coins / spot_pool_20261020.csv`。重跑：`python -m research.candidates_xsec_ext_run`（約 2 分鐘；不要加 `--log`，會重複寫帳本）。
+程式：`denny_quant/spot_pit_universe.py`（現貨時點幣池）、`research/candidates_xsec_ext.py`（接縫面板、三種對沖）、`research/candidates_xsec_ext_run.py`（跑法）；測試 `tests/test_xsec_ext.py`。明細 CSV：`xsec_ext_grid / gate / corr / yearly / coins / spot_pool_20261020.csv`。重跑：`python -m research.candidates_xsec_ext_run`（約 2 分鐘；不要加 `--log`，會重複寫帳本）。
 
 ## 結論
 

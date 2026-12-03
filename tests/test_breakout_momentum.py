@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from grid_trading import signals
+from denny_quant import signals
 
 
 def test_breakout_is_an_observation_group_and_vegas_skips_1h():

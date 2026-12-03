@@ -33,7 +33,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading.universe import TOP100
+from denny_quant.universe import TOP100
 from research.stop_research import SPLIT, busy_filter, cluster_stats, sim_many
 from research.threads_strategies import FEE, MAX_BARS, fill_limit, frame, zigzag
 

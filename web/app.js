@@ -450,7 +450,7 @@ function layoutPanes() {
   }
 }
 
-/** Wilder RSI(14)，和後端 grid_trading/indicators.py 同算法。 */
+/** Wilder RSI(14)，和後端 denny_quant/indicators.py 同算法。 */
 function calcRsi(closes, n = 14) {
   const out = new Array(closes.length).fill(null);
   let g = 0, l = 0;

@@ -6,7 +6,7 @@ Wants=network-online.target
 
 [Service]
 User=trader
-WorkingDirectory=/home/trader/grid-trading
+WorkingDirectory=/home/trader/denny-quant
 EnvironmentFile=/home/trader/feed.env
 ExecStart=/usr/bin/python3 deploy/trader_feed.py --state-dir trader_state --port 8787
 Restart=always

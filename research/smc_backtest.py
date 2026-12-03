@@ -1,7 +1,7 @@
 """SMC / ICT 策略回測：python -m research.smc_backtest [--timeframes 1H,2H,4H] [--out output]
 
 用幣安 USDT 永續 1H 月檔（2020-01 起）合成 1H / 2H / 4H，84 個派網有合約的前 100 大幣。
-結構定義見 grid_trading/smc.py。每個組合同時算兩種成本：手續費每邊 0.05%，以及再加滑價每邊 0.05%。
+結構定義見 denny_quant/smc.py。每個組合同時算兩種成本：手續費每邊 0.05%，以及再加滑價每邊 0.05%。
 
 - 大週期（HTF）趨勢：1H 看 4H、2H 看 8H、4H 看日線，用同一套擺動點 / 結構突破判斷，只用已收盤的大週期 K 線。
 - 限價單：突破那根收盤後掛單，最多掛 expiry 根；成交前價格先跑到 2R 就取消；有新的進場計畫就換成新的。
@@ -24,13 +24,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading import indicators as ind
-from grid_trading import smc
-from grid_trading.binance_history import load as binance_load
-from grid_trading.history import resample
-from grid_trading.signals.strategy import LONG, SHORT, Signal
-from grid_trading.signals.tracker import track
-from grid_trading.universe import TOP100
+from denny_quant import indicators as ind
+from denny_quant import smc
+from denny_quant.binance_history import load as binance_load
+from denny_quant.history import resample
+from denny_quant.signals.strategy import LONG, SHORT, Signal
+from denny_quant.signals.tracker import track
+from denny_quant.universe import TOP100
 
 TF_HOURS = {"1H": 1, "2H": 2, "4H": 4}
 HTF_HOURS = {"1H": 4, "2H": 8, "4H": 24}

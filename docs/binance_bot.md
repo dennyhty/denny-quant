@@ -1,6 +1,6 @@
 # 幣安自動交易：VPS 安裝與使用
 
-程式：`binance_trader.py`（`grid_trading/trader/`）。照實盤維加斯 4H + 2H 的規則自動開倉，止損和三個止盈掛在幣安上，
+程式：`binance_trader.py`（`denny_quant/trader/`）。照實盤維加斯 4H + 2H 的規則自動開倉，止損和三個止盈掛在幣安上，
 程式只負責移動止損。2026-11-23 起多一個策略「日線吞沒」（見下面「日線吞沒 engulf_1d」一節），預設開、`--no-engulf` 關。網站和 Telegram 推播照舊在 GitHub 上跑，這個程式是另外一個服務，兩邊互不影響。
 
 上線順序：**紙上交易（不用金鑰）2 週 → 測試網 2 週 → 小額實盤**。每一段沒問題才進下一段。
@@ -18,8 +18,8 @@
 apt update && apt install -y git python3 python3-venv
 useradd -m -s /bin/bash trader          # 用一般帳號跑，不用 root
 su - trader
-git clone https://github.com/dennyhty/denny-quant.git grid-trading
-cd grid-trading
+git clone https://github.com/dennyhty/denny-quant.git denny-quant
+cd denny-quant
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 curl https://fapi.binance.com/fapi/v1/time   # 有回時間數字才繼續
 ```
@@ -33,14 +33,14 @@ curl https://fapi.binance.com/fapi/v1/time   # 有回時間數字才繼續
 沒錯的話裝成背景服務（回到 root 執行）：
 
 ```bash
-cp /home/trader/grid-trading/deploy/binance-trader.service /etc/systemd/system/binance-trader@.service
+cp /home/trader/denny-quant/deploy/binance-trader.service /etc/systemd/system/binance-trader@.service
 systemctl daemon-reload
 systemctl enable --now binance-trader@paper
 journalctl -u binance-trader@paper -f      # 看即時紀錄，Ctrl+C 離開
 ```
 
 要推 Telegram 的話，把 Bot Token 和 Chat ID 寫進 `/home/trader/trader.env`（見第 3 步，同一個檔案）。
-紀錄在 `/home/trader/grid-trading/trader_state/paper.json`。
+紀錄在 `/home/trader/denny-quant/trader_state/paper.json`。
 
 ## 3. 測試網
 
@@ -74,8 +74,8 @@ systemctl enable --now binance-trader@testnet
 4. 建 API 金鑰：只勾「讀取」和「合約」，**不要勾提幣、萬能劃轉、現貨**；IP 限制填上一步的 IP。
 5. 更新程式並重開測試網（測試網照舊讀 `trader.env`）：
    ```
-   sudo -u trader bash -c 'cd /home/trader/grid-trading && git pull'
-   sudo cp /home/trader/grid-trading/deploy/binance-trader.service /etc/systemd/system/binance-trader@.service
+   sudo -u trader bash -c 'cd /home/trader/denny-quant && git pull'
+   sudo cp /home/trader/denny-quant/deploy/binance-trader.service /etc/systemd/system/binance-trader@.service
    sudo systemctl daemon-reload && sudo systemctl restart binance-trader@testnet
    ```
 6. 實盤的金鑰另放一個檔（服務會在 `trader.env` 之後再讀 `trader-<模式>.env`，後面的蓋掉前面的）：
@@ -86,7 +86,7 @@ systemctl enable --now binance-trader@testnet
    （算倉位的權益最多當 300U；命令列 `--max-equity` 優先）。存檔後 `sudo chmod 600 /home/trader/trader-live.env`。
 7. 上線前檢查（唯讀，不下單、不改設定、不推 Telegram）：
    ```
-   sudo -u trader bash -c 'cd /home/trader/grid-trading && set -a && . ../trader.env && . ../trader-live.env && set +a && .venv/bin/python binance_trader.py --mode live --check'
+   sudo -u trader bash -c 'cd /home/trader/denny-quant && set -a && . ../trader.env && . ../trader-live.env && set +a && .venv/bin/python binance_trader.py --mode live --check'
    ```
    會列出權益、雙向持倉狀態、現有持倉和掛單、金鑰權限（能提幣或沒限制 IP 會大聲警告）、每筆風險約幾 U。有 `[警告]` 先處理再往下。
 8. 啟動：`sudo systemctl enable --now binance-trader@live`。啟動時 Telegram 會推一則「幣安實盤啟動，權益…」。
@@ -96,12 +96,12 @@ systemctl enable --now binance-trader@testnet
 
 | 要做的事 | 指令 |
 | --- | --- |
-| 暫停開新倉（已開的照常管理） | `touch /home/trader/grid-trading/trader_state/pause` |
-| 只暫停實盤開新倉 | `touch /home/trader/grid-trading/trader_state/pause-live`（測試網用 `pause-testnet`；`pause` 則全部模式一起暫停） |
-| 恢復 | `rm /home/trader/grid-trading/trader_state/pause`（或 `pause-live`） |
+| 暫停開新倉（已開的照常管理） | `touch /home/trader/denny-quant/trader_state/pause` |
+| 只暫停實盤開新倉 | `touch /home/trader/denny-quant/trader_state/pause-live`（測試網用 `pause-testnet`；`pause` 則全部模式一起暫停） |
+| 恢復 | `rm /home/trader/denny-quant/trader_state/pause`（或 `pause-live`） |
 | 看紀錄 | `journalctl -u binance-trader@testnet -f`（實盤：`journalctl -u binance-trader@live -f`） |
-| 更新程式 | `su - trader -c 'cd grid-trading && git pull'`，再 `systemctl restart binance-trader@testnet` |
-| 檢查某個幣在程式和幣安上對不對得上（唯讀） | `su - trader -c 'cd grid-trading && set -a && . /home/trader/trader.env && set +a && .venv/bin/python deploy/trader_diag.py APTUSDT'` |
+| 更新程式 | `su - trader -c 'cd denny-quant && git pull'`，再 `systemctl restart binance-trader@testnet` |
+| 檢查某個幣在程式和幣安上對不對得上（唯讀） | `su - trader -c 'cd denny-quant && set -a && . /home/trader/trader.env && set +a && .venv/bin/python deploy/trader_diag.py APTUSDT'` |
 | 完全停止 | `systemctl stop binance-trader@testnet`（交易所上的止損止盈還在，倉位不會沒保護） |
 
 ## 規則
@@ -202,7 +202,7 @@ systemctl enable --now binance-trader@testnet
   和舊的 `wss://fstream.binance.com/ws/{listenKey}`（測試網是 `fstream.binancefuture.com`）。連不上或一連上就斷會換下一個。
   要換網址就在 `trader.env` 加 `BINANCE_WS_URL=範本1,範本2`（逗號分隔，每個都要有 `{listenKey}`）。
 - **安裝**：要 `websocket-client` 套件。更新程式後在 venv 裡跑一次
-  `su - trader -c 'cd grid-trading && .venv/bin/pip install -r requirements.txt'` 再重開服務。
+  `su - trader -c 'cd denny-quant && .venv/bin/pip install -r requirements.txt'` 再重開服務。
   沒裝也不會當掉：紀錄印一行「沒有安裝 websocket-client，即時推送關閉」，照舊輪詢。
 - **listenKey**：程式自己申請、每 30 分鐘延長，被幣安 418 封鎖期間不送；連滿 23 小時主動重連（幣安 24 小時會切斷）；
   斷線後重連（等 1、2、4…最多 60 秒）。listenKey 等於帳戶推播的鑰匙，紀錄裡一律顯示成 `***`。

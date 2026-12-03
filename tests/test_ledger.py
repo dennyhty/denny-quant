@@ -1,6 +1,6 @@
 import pandas as pd
 
-from grid_trading.signals import ledger
+from denny_quant.signals import ledger
 
 
 def _sig(sid, status="OPEN", r=0.0, strict=True, time=0):

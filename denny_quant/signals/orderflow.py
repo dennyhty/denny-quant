@@ -1,4 +1,4 @@
-"""訂單流策略（研究用，還沒接到網頁）。K 線要用 grid_trading.orderflow.flow_bars() 產生，帶主動買賣量和持倉量。
+"""訂單流策略（研究用，還沒接到網頁）。K 線要用 denny_quant.orderflow.flow_bars() 產生，帶主動買賣量和持倉量。
 
 出場和 vegas_trend 一樣：停損 sl_atr 倍 ATR = 1R，TP 1R/2R/3R，交給 tracker。
 每個策略在 prepare() 一次算出整段的訊號欄 sig（1 做多、-1 做空、0 沒訊號），check() 只讀這一欄。

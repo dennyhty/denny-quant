@@ -2,7 +2,7 @@
 
 只做研究，不碰實盤。所有信號只用訊號 K 棒收盤以前的資料；進場在該收盤；出場從下一根開始檢查
 （同一根同時碰到止損與目標算止損；開盤跳空越過止損就用開盤價）。手續費每邊 0.05%，滑價分級與資金費率由
-grid_trading.costs.apply_costs 統一加（配對交易兩條腿各算，見 w1_trades）。進場條件：30 日平均日成交額 >= 3,000 萬 U。
+denny_quant.costs.apply_costs 統一加（配對交易兩條腿各算，見 w1_trades）。進場條件：30 日平均日成交額 >= 3,000 萬 U。
 
 規格模糊處的選擇（最字面的讀法），全部記在這裡：
 - W1 配對：y = 代號字母序在前的那一支，x = 在後的那一支；log 價 OLS（含截距）、z = 最後一根殘差 / 窗內殘差標準差
@@ -46,8 +46,8 @@ import pandas as pd
 from numba import njit
 from statsmodels.tsa.adfvalues import mackinnonp
 
-from grid_trading.costs import funding_r_many, fetch_funding, slippage_bps
-from grid_trading.pit_universe import coin_of, fetch_symbol
+from denny_quant.costs import funding_r_many, fetch_funding, slippage_bps
+from denny_quant.pit_universe import coin_of, fetch_symbol
 from research.candidates_common import FEE, wilder_atr
 
 ADV_MIN = 30e6

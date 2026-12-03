@@ -1,6 +1,6 @@
 """強勢突破追多（突破觀察組，1H，只做多加密貨幣）。
 
-由外部訊號群的突破追多回推（grid_trading/breakout.py），再用 breakout_research.py 測過濾條件
+由外部訊號群的突破追多回推（denny_quant/breakout.py），再用 breakout_research.py 測過濾條件
 （reports/report_breakout_filters_20261014.md）：只做「夠強」的突破才有優勢。
 - 1H 收盤突破前 20 根 1H 的最高價，而且站上 1H EMA20/50/144/169；
 - 最近一根已收盤的 4H（由 1H 合成）收在維加斯通道（EMA144/169）上方；

@@ -1,9 +1,9 @@
 import numpy as np
 import pandas as pd
 
-from grid_trading.orderflow import add_features, prior_peak
-from grid_trading.signals import get
-from grid_trading.signals import orderflow  # noqa: F401
+from denny_quant.orderflow import add_features, prior_peak
+from denny_quant.signals import get
+from denny_quant.signals import orderflow  # noqa: F401
 
 
 def test_prior_peak_looks_only_at_the_window_before_gap():
@@ -70,7 +70,7 @@ def test_features_do_not_peek_ahead():
 
 
 def test_attach_open_interest_uses_snapshot_at_bar_close():
-    from grid_trading.binance_live import attach_open_interest
+    from denny_quant.binance_live import attach_open_interest
 
     t0 = pd.Timestamp("2026-10-01", tz="UTC")
     bars = pd.DataFrame({"time": pd.date_range(t0, periods=3, freq="4h", tz="UTC")})
@@ -81,7 +81,7 @@ def test_attach_open_interest_uses_snapshot_at_bar_close():
 
 
 def test_oi_build_matches_research_rule_and_fetches_live_oi(monkeypatch):
-    from grid_trading.signals import oi_build
+    from denny_quant.signals import oi_build
 
     rng = np.random.default_rng(5)
     n = 400

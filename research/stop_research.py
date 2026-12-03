@@ -42,12 +42,12 @@ import numpy as np
 import pandas as pd
 from numba import njit
 
-from grid_trading import indicators as ind
-from grid_trading.binance_history import load, load_extended
-from grid_trading.history import resample
-from grid_trading.signals.strategy import LONG
-from grid_trading.signals.vegas_trend import VegasTrend
-from grid_trading.universe import TOP100
+from denny_quant import indicators as ind
+from denny_quant.binance_history import load, load_extended
+from denny_quant.history import resample
+from denny_quant.signals.strategy import LONG
+from denny_quant.signals.vegas_trend import VegasTrend
+from denny_quant.universe import TOP100
 
 MAX_BARS = 240
 SPLIT = pd.Timestamp("2024-01-01", tz="UTC")
@@ -276,7 +276,7 @@ def first_passage(hi, lo, is_close, starts, ds, entries, atrs, levels, max_bars)
 
 def load_frame(coin: str, interval: str, source: str) -> pd.DataFrame:
     if source == "pionex":
-        from grid_trading.history import fetch_history
+        from denny_quant.history import fetch_history
         sym = f"{coin}_USDT_PERP"
         if interval == "4H":
             df = fetch_history(sym, "4H", 1300)

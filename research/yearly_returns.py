@@ -18,7 +18,7 @@ import argparse
 import numpy as np
 import pandas as pd
 
-from grid_trading.binance_history import load_extended
+from denny_quant.binance_history import load_extended
 from research.exit_unify import dedupe, per_interval
 
 RISK = 0.0025

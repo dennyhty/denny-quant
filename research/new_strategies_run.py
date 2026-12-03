@@ -28,8 +28,8 @@ import pandas as pd
 import research.candidates_daily_trend as cdt
 import research.candidates_xsec as cx
 import research.new_xsec as nx
-from grid_trading.costs import apply_costs, slippage_bps
-from grid_trading.pit_universe import fetch_symbol
+from denny_quant.costs import apply_costs, slippage_bps
+from denny_quant.pit_universe import fetch_symbol
 from research.candidates_common import (FEE, IS_END, RISK, START, ExitPlan, HALF_1R, adv30, compare_with, daily_series,
                                         finalize, load_daily, one_at_a_time, pick_headline, pool_table, random_entries,
                                         simulate, split, stats, trade_frame, vegas_book)

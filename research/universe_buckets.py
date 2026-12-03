@@ -1,6 +1,6 @@
 """擴大幣種範圍：實盤維加斯（2H+4H）在不同市值名次、不同成交額的幣上表現如何（只做研究，不改實盤）。
 
-    python -m grid_trading.pit_universe          # 每月成交額表（給全部合約清單）
+    python -m denny_quant.pit_universe          # 每月成交額表（給全部合約清單）
     python -m research.universe_buckets fetch     # CoinMarketCap 每月市值排名快照 → data/cmc_hist/
     python -m research.universe_buckets trades    # 全部幣安 USDT 永續逐筆交易 → output/ub_trades.csv.gz
     python -m research.universe_buckets report    # 分組帳本、年度、驗證關卡 → output/ub_*.csv
@@ -11,7 +11,7 @@
 - 成交額是時點的：訊號 K 棒當下的近 30 天日均成交額（和交易程式 --min-adv 同一個算法）。
 - 每一組各自當一本帳（同週期同幣同時一張，2H、4H 合併），就像實盤只交易那一組。
 - 規則同實盤：1/3/5R 各平 1/4、TP1 後保本、TP2 後移到 TP1、最後 1/4 追蹤 3 ATR、止損 1.5 ATR，
-  沒有 240 根持倉上限（PR #73）。成本：手續費每邊 0.05%、資金費率、依成交額分級的滑價（grid_trading/costs.py），
+  沒有 240 根持倉上限（PR #73）。成本：手續費每邊 0.05%、資金費率、依成交額分級的滑價（denny_quant/costs.py），
   另做一組「成交額 < 5,000 萬的幣滑價加倍」的壓力測試。
 """
 
@@ -26,13 +26,13 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from grid_trading.data_cache import data_dir
+from denny_quant.data_cache import data_dir
 import requests
 
 import research.entry_research as er
 import research.pit_backtest as pb
-from grid_trading.costs import apply_costs
-from grid_trading.pit_universe import monthly_volume
+from denny_quant.costs import apply_costs
+from denny_quant.pit_universe import monthly_volume
 from research.stop_research import cluster_key, cluster_stats
 from research.validation_gate import GateConfig, cluster_t_values, evaluate
 

@@ -25,9 +25,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading.signals.strategy import LONG
-from grid_trading.signals.vegas_trend import VegasTrend
-from grid_trading.universe import TOP100
+from denny_quant.signals.strategy import LONG
+from denny_quant.signals.vegas_trend import VegasTrend
+from denny_quant.universe import TOP100
 from research.exit_unify import dedupe, per_interval
 from research.stop_research import LIVE_ATR, MAX_BARS, MIN_STOP_PCT, cluster_key, cluster_stats, load_frame, sim_many
 

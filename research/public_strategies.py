@@ -27,9 +27,9 @@ from numba import njit
 
 import research.entry_research as er
 import research.vegas_params as vp
-from grid_trading import indicators as ind
-from grid_trading.costs import apply_costs
-from grid_trading.pit_universe import coin_of, fetch_symbol, membership
+from denny_quant import indicators as ind
+from denny_quant.costs import apply_costs
+from denny_quant.pit_universe import coin_of, fetch_symbol, membership
 from research.exit_unify import per_interval
 from research.pit_backtest import KLINE, PLAN, START, snapshot_symbols
 
@@ -150,7 +150,7 @@ def chan_osc_signal(df: pd.DataFrame, ob: float = 53.0) -> np.ndarray:
 
 @njit(cache=True)
 def _psar(high, low, start, step, maximum):
-    """拋物線 SAR（和 grid_trading.indicators.psar 同算法，numba 版）。"""
+    """拋物線 SAR（和 denny_quant.indicators.psar 同算法，numba 版）。"""
     n = len(high)
     out = np.full(n, np.nan)
     if n < 2:

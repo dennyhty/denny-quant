@@ -1,6 +1,6 @@
 """實盤維加斯換到其他週期（15m、1H、12H、1D、2D、3D、1W；2H、4H 當對照）的誠實版回測（只做分析，不改實盤規則）。2026-11-20。
 
-python -m grid_trading.pit_universe            # 先建每月成交額表
+python -m denny_quant.pit_universe            # 先建每月成交額表
 python -m research.vegas_timeframes fetch      # 下載各週期合約 K 線（12H 以上再補合約上市前的現貨 K 線，只當指標暖機）
 python -m research.vegas_timeframes run        → output/tf_trades.csv.gz、output/tf_random.csv.gz
 python -m research.vegas_timeframes report     → output/tf_summary.csv、tf_yearly.csv、tf_gate.json
@@ -8,7 +8,7 @@ python -m research.vegas_timeframes report     → output/tf_summary.csv、tf_ye
 規則全部照實盤（2026-11-20）：止損 1.5 ATR = 1R；TP 1/3/5R 各平 1/4，TP1 後保本、TP2 後移到 TP1，最後 1/4 追蹤 3 ATR；
 沒有持倉根數上限（PR #73 拿掉了 240 根）；ADX ≥ 24 不做只用在 2H（其他週期沒測過這條，不套）。
 幣池：每月「上個月成交額前 100 名」的幣安 USDT 永續（含後來下市的，沒有倖存者偏差），2020 年起；
-成本：每邊手續費 0.05% + 依日均成交額分級的滑價 + 實際資金費率（grid_trading/costs.py）。
+成本：每邊手續費 0.05% + 依日均成交額分級的滑價 + 實際資金費率（denny_quant/costs.py）。
 同一週期同一個合約同時只一張。1M 不測：EMA169 要 169 個月（14 年）暖機，沒有任何幣有這麼長的資料。
 """
 
@@ -25,11 +25,11 @@ import pandas as pd
 import requests
 
 import research.entry_research as er
-from grid_trading.binance_history import SPOT_CACHE_DIR, clean
-from grid_trading.costs import apply_costs
-from grid_trading.pit_universe import coin_of, fetch_symbol, membership
-from grid_trading.signals.strategy import LONG
-from grid_trading.signals.vegas_trend import VegasTrend
+from denny_quant.binance_history import SPOT_CACHE_DIR, clean
+from denny_quant.costs import apply_costs
+from denny_quant.pit_universe import coin_of, fetch_symbol, membership
+from denny_quant.signals.strategy import LONG
+from denny_quant.signals.vegas_trend import VegasTrend
 from research.exit_unify import per_interval
 
 OUT = Path("output")
@@ -63,7 +63,7 @@ def _spot_base(sym: str) -> tuple[str, float]:
 
 def spot_before(sym: str, kline: str, before_ms: int) -> pd.DataFrame:
     """合約第一根 K 線之前的現貨 K 線（time 毫秒）。只拿來讓 EMA169 暖機，不在現貨期間進場。"""
-    from grid_trading.spot_history import _keys, _read_zip
+    from denny_quant.spot_history import _keys, _read_zip
 
     path = SPOT_CACHE_DIR / f"sym_{sym}_{kline}_pre.csv.gz"
     if path.exists():

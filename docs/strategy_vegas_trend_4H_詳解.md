@@ -1,6 +1,6 @@
 # 第一名策略詳解：4H 維加斯順勢（vegas_trend）
 
-訊號網站和 Telegram 推播跑的就是這一套。以下參數全部照程式碼（`grid_trading/signals/vegas_trend.py`、`tracker.py`、`indicators.py`）寫，沒有估計值。
+訊號網站和 Telegram 推播跑的就是這一套。以下參數全部照程式碼（`denny_quant/signals/vegas_trend.py`、`tracker.py`、`indicators.py`）寫，沒有估計值。
 
 > **2026-10-15 更新（Denny 決定）**：
 > - **4H 出場改成和 2H 一樣**：TP **1R / 3R / 5R** 各平 **1/4**，TP1 後止損移到保本、TP2 後移到 TP1，最後 1/4 用 **3 倍 ATR 追蹤止損**。幣安同一批 4H 訊號只換出場：每筆 2020-23 +0.043R、2024 後 +0.004R，Sharpe 1.84 → 1.94、0.98 → 1.04。2H 的 ADX < 24 進場條件仍然只有 2H 有。

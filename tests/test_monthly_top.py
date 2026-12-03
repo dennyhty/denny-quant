@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
 
-from grid_trading import binance_public as bp
-from grid_trading.trader.bot import Config, Notifier, Trader
-from grid_trading.universe import TOP100, binance_perp_for, monthly_top
+from denny_quant import binance_public as bp
+from denny_quant.trader.bot import Config, Notifier, Trader
+from denny_quant.universe import TOP100, binance_perp_for, monthly_top
 
 NOV = datetime(2026, 11, 21, tzinfo=timezone.utc)
 DEC = datetime(2026, 12, 1, 0, 5, tzinfo=timezone.utc)
@@ -53,7 +53,7 @@ def test_site_universe_uses_given_coins():
 def test_trader_refreshes_coins_monthly(tmp_path, monkeypatch):
     lists = {"2026-11": ["AAA", "BBB"], "2026-12": ["BBB", "CCC"]}
     clock = {"t": NOV}
-    import grid_trading.trader.bot as bot
+    import denny_quant.trader.bot as bot
     real = bot.monthly_top
     monkeypatch.setattr(bot, "monthly_top", lambda cached, now=None: real(
         cached, n=2, now=now, fetch=lambda n: lists[now.strftime("%Y-%m")]))
@@ -74,7 +74,7 @@ def test_trader_refreshes_coins_monthly(tmp_path, monkeypatch):
 
 def test_turnover_at_uses_bars_before_signal_close():
     import pandas as pd
-    from grid_trading.signals.engine import turnover_at
+    from denny_quant.signals.engine import turnover_at
     bar = pd.Timedelta(hours=4)
     t0 = pd.Timestamp("2026-10-01", tz="UTC")
     df = pd.DataFrame({"time": [t0 + i * bar for i in range(200)], "close": 2.0, "volume": 10.0})

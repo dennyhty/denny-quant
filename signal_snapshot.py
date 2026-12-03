@@ -21,12 +21,12 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from grid_trading import signals
-from grid_trading.binance_history import binance_symbols
-from grid_trading.binance_public import from_binance, universe
-from grid_trading.universe import monthly_top
-from grid_trading.signals import ledger as ledger_mod
-from grid_trading.signals.engine import Engine
+from denny_quant import signals
+from denny_quant.binance_history import binance_symbols
+from denny_quant.binance_public import from_binance, universe
+from denny_quant.universe import monthly_top
+from denny_quant.signals import ledger as ledger_mod
+from denny_quant.signals.engine import Engine
 from signal_server import _sanitize
 
 CHART_INTERVALS = ["15M", "60M", "4H", "1D"]

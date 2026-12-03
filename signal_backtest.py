@@ -17,13 +17,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from grid_trading import signals
-from grid_trading.binance_history import fetch_binance
-from grid_trading.history import fetch_history
-from grid_trading.markets import COMMODITY, CRYPTO, STOCK, classify
-from grid_trading.pionex import PionexPublic
-from grid_trading.universe import TOP100, perp_symbols
-from grid_trading.signals.evaluate import split_summary, trades_for
+from denny_quant import signals
+from denny_quant.binance_history import fetch_binance
+from denny_quant.history import fetch_history
+from denny_quant.markets import COMMODITY, CRYPTO, STOCK, classify
+from denny_quant.pionex import PionexPublic
+from denny_quant.universe import TOP100, perp_symbols
+from denny_quant.signals.evaluate import split_summary, trades_for
 
 STATS_PATH = Path("stats/signal_stats.json")
 BINANCE_INTERVALS = {"60M": "1h", "4H": "4h"}

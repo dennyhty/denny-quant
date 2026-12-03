@@ -32,7 +32,7 @@ import pandas as pd
 
 import research.candidates_xsec as fb
 import research.candidates_xsec_ext as fx
-from grid_trading.spot_pit_universe import load_spot_daily, monthly_table, spot_membership
+from denny_quant.spot_pit_universe import load_spot_daily, monthly_table, spot_membership
 from research.candidates_common import compare_with, daily_series, load_daily, pool_table, vegas_book
 from research.experiments import log_experiment, read_ledger
 from research.validation_gate import GateConfig, evaluate, report_md

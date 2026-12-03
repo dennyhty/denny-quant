@@ -50,7 +50,7 @@ def _features(df):
 def export(max_syms: int = 0, universe_n: int = 100) -> pd.DataFrame:
     """universe_n=100：時點前 100；很大（如 100000）= 當月有交易（>=20 天）的所有幣安 USDT 永續。"""
     ts.EXITS = EXITS
-    from grid_trading.pit_universe import membership
+    from denny_quant.pit_universe import membership
     mem100, pit100 = cx.pit_index()
     if universe_n == 100:
         mem, pit = mem100, pit100

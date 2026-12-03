@@ -3,8 +3,8 @@
 python -m research.cv_export_old_indicators [--only fam] [--fresh]   → output/cv_ledgers/<fam>.pkl / .json
 
 這些研究原本用固定的 84 幣（派網上市的市值前 100 名快照）或 TOP100 快照、只扣手續費；這裡全部改成
-幣安 USDT 永續、時點幣池（進場月份屬於上個月成交額前 100 名，grid_trading.pit_universe.membership）、
-2020-01-01 起、手續費每邊 0.05%（模擬內）+ grid_trading.costs.apply_costs（滑價分級 + 資金費率）= r_net。
+幣安 USDT 永續、時點幣池（進場月份屬於上個月成交額前 100 名，denny_quant.pit_universe.membership）、
+2020-01-01 起、手續費每邊 0.05%（模擬內）+ denny_quant.costs.apply_costs（滑價分級 + 資金費率）= r_net。
 同一個 config、同週期、同一個幣同時只一張（新訊號的 K 棒 i >= 前一張出場那根 j）。訊號只用已收盤 K 棒，
 收盤後下一根開盤進場（照原研究）。單行程（workers=1）。每個 (群組, 幣) 的結果快取在 data/cv_cache/，可續跑（--fresh 重算）。
 
@@ -40,12 +40,12 @@ import pandas as pd
 from numba import njit
 
 import research.classic_indicator_study as cis
-from grid_trading import indicators as ind
-from grid_trading.altsim import Bars, run_signals
-from grid_trading.costs import apply_costs
-from grid_trading.pit_universe import fetch_symbol, membership
-from grid_trading.signals.strategy import LONG
-from grid_trading.signals.vegas_trend import VegasTrend
+from denny_quant import indicators as ind
+from denny_quant.altsim import Bars, run_signals
+from denny_quant.costs import apply_costs
+from denny_quant.pit_universe import fetch_symbol, membership
+from denny_quant.signals.strategy import LONG
+from denny_quant.signals.vegas_trend import VegasTrend
 from research import alt_momentum as am
 from research import alt_strategies as ast_
 from research.cv_export_vegas_live import save

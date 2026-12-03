@@ -48,4 +48,4 @@
 ## 檔案
 - 加密貨幣比較：compare_1h_crypto_20261012.csv
 - RWA 比較：compare_1h_rwa_20261012.csv
-- 程式：`python compare_strategies.py --group crypto`（或 `--group rwa`），策略在 `grid_trading/signals/vegas_breakout.py`
+- 程式：`python compare_strategies.py --group crypto`（或 `--group rwa`），策略在 `denny_quant/signals/vegas_breakout.py`

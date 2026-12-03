@@ -2,9 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from grid_trading import indicators as ind
-from grid_trading.signals import LONG, SHORT, Signal, get
-from grid_trading.signals.tracker import track
+from denny_quant import indicators as ind
+from denny_quant.signals import LONG, SHORT, Signal, get
+from denny_quant.signals.tracker import track
 
 T0 = pd.Timestamp("2026-01-01", tz="UTC")
 
@@ -154,7 +154,7 @@ def test_candidate_prefilter_gives_the_same_signals_as_checking_every_bar():
 
 
 def test_binance_clean_drops_delisted_flat_bars_and_keeps_the_last_listing():
-    from grid_trading.binance_history import clean
+    from denny_quant.binance_history import clean
     day = 86_400_000
     old = pd.DataFrame({"time": [i * day for i in range(5)], "volume": [1, 1, 1, 0, 0]})
     new = pd.DataFrame({"time": [(100 + i) * day for i in range(3)], "volume": [1, 1, 1]})
@@ -206,7 +206,7 @@ def test_vegas_2h_skips_signals_with_high_adx():
 
 
 def test_vegas_trend_is_observation_group_on_stocks_and_commodities():
-    from grid_trading import signals
+    from denny_quant import signals
     v = signals.get("vegas_trend")
     assert v.tag_for("crypto") == ""
     assert v.tag_for("stock") and v.tag_for("commodity")

@@ -15,7 +15,7 @@
 - 每個部位名目 = 0.25% / (30 天日波動 x sqrt(7))，也就是「一週一個標準差 = 帳戶 0.25%」，
   所以每個部位一週的報酬換成 R（1R = 一週一個標準差）就和其他候選的 0.25% 風險可比。
 - beta 中性：各部位對 BTC 的 60 天 beta 乘名目加總，用 BTCUSDT 反向對沖（對沖單一樣付成本）。
-- 成本：換手名目 x（手續費每邊 0.05% + 依 30 天日均成交額的滑價分級，grid_trading.costs.slippage_bps），
+- 成本：換手名目 x（手續費每邊 0.05% + 依 30 天日均成交額的滑價分級，denny_quant.costs.slippage_bps），
   資金費率用幣安歷史費率（多單在正費率時付錢，空單收錢），以每天開始時的名目計。
 
 網格（預先登記，共 10 組）：分數 ∈ {mom14, mom28, mom56, lowvol, combo} × q ∈ {0.2, 0.3}。
@@ -32,7 +32,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading.costs import fetch_funding, slippage_bps
+from denny_quant.costs import fetch_funding, slippage_bps
 from research.candidates_common import FEE, RISK
 
 FAMILY = "cand_xsec_portfolio"
