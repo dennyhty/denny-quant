@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, claude/project-thread-t012rc]
-    paths: ["web/**", "reports/**", "grid_trading/**", "signal_*.py", "shadow_snapshot.py", "stats/**", ".github/workflows/pages.yml"]
+    paths: ["web/**", "reports/**", "denny_quant/**", "signal_*.py", "shadow_snapshot.py", "stats/**", ".github/workflows/pages.yml"]
 
 permissions:
   contents: read

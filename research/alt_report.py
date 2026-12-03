@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading.altsim import TRAIN, VALID, load_bars, random_null, stats, window
+from denny_quant.altsim import TRAIN, VALID, load_bars, random_null, stats, window
 
 warnings.filterwarnings("ignore")
 MIN_N = 150

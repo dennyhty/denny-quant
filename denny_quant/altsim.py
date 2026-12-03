@@ -1,7 +1,7 @@
 """其他主流策略（強弱輪動、均值回歸、VWAP/成交量分布）共用的回測工具。
 
-- 資料：幣安 1H 月檔（grid_trading/binance_history.py），合成 2H/4H/日線。
-- 出場模擬 sim() 和 grid_trading/signals/tracker.py 的規則一致（同一根先停損、TP 各平 1/3、TP1 後保本、
+- 資料：幣安 1H 月檔（denny_quant/binance_history.py），合成 2H/4H/日線。
+- 出場模擬 sim() 和 denny_quant/signals/tracker.py 的規則一致（同一根先停損、TP 各平 1/3、TP1 後保本、
   TP2 後移到 TP1、超過 max_bars 收盤平倉），只是改成純數字迴圈，回測幾萬筆才跑得動。
   單一目標價的策略把 3 個 TP 設成同一價位即可。
 - 隨機進場對照：同幣同年份隨機挑 K 線，方向和止損距離（占價格的比例）、出場規則都和真實交易一樣。

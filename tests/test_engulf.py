@@ -4,10 +4,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from grid_trading import indicators as ind
-from grid_trading.signals import get, ledger
-from grid_trading.signals.strategy import LONG, SHORT, Signal
-from grid_trading.signals.tracker import track
+from denny_quant import indicators as ind
+from denny_quant.signals import get, ledger
+from denny_quant.signals.strategy import LONG, SHORT, Signal
+from denny_quant.signals.tracker import track
 
 DAY = pd.Timedelta(days=1)
 
@@ -177,7 +177,7 @@ def test_ledger_and_summary_treat_expired_as_neither_trade_nor_open():
 
 
 def test_engine_marks_new_signal_with_strategy_label():
-    from grid_trading.signals.engine import Engine
+    from denny_quant.signals.engine import Engine
     import time
     from pathlib import Path
     eng = Engine([get("engulf_1d")], ["XUSDT"], ["1D"], state_dir=Path("/nonexistent-unused"))
@@ -187,7 +187,7 @@ def test_engine_marks_new_signal_with_strategy_label():
 
 
 def test_engine_notifies_pending_fill_and_expiry_with_strategy_label(tmp_path):
-    from grid_trading.signals.engine import Engine
+    from denny_quant.signals.engine import Engine
     eng = Engine([get("engulf_1d")], ["XUSDT"], ["1D"], state_dir=tmp_path)
     eng.notifications = [{"id": "seed", "signal_id": "seed", "kind": "NEW", "time": 0}]   # 不是第一次執行
     s = _sig()

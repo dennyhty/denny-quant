@@ -155,4 +155,4 @@
 - `dca_periods.csv`：60 條規則 × 7 段期間 × 2 種比較基準。
 - `dca_rolling.csv`、`dca_rolling_summary.csv`：滾動 2 年 / 4 年視窗。
 - CSV 在專案檔案的 dca/ 資料夾（或執行程式重新產生到 output/dca/）。
-- 程式：repo 的 `dca_backtest.py`、`grid_trading/spot_history.py`，執行 `python dca_backtest.py`。
+- 程式：repo 的 `dca_backtest.py`、`denny_quant/spot_history.py`，執行 `python dca_backtest.py`。

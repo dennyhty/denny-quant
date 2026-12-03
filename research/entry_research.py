@@ -36,13 +36,13 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from grid_trading.data_cache import data_dir
+from denny_quant.data_cache import data_dir
 
-from grid_trading import indicators as ind
-from grid_trading.binance_history import FILES, binance_symbols, load
-from grid_trading.signals.strategy import LONG
-from grid_trading.signals.vegas_trend import VegasTrend
-from grid_trading.universe import TOP100
+from denny_quant import indicators as ind
+from denny_quant.binance_history import FILES, binance_symbols, load
+from denny_quant.signals.strategy import LONG
+from denny_quant.signals.vegas_trend import VegasTrend
+from denny_quant.universe import TOP100
 from research.stop_research import (LIVE_ATR, MAX_BARS, MIN_STOP_PCT, PARENT_MS, PLANS, SPLIT, busy_filter, cluster_key,
                            cluster_stats, load_frame, periods, sim_many, summarize)
 

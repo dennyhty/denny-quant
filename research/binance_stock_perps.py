@@ -9,7 +9,7 @@ python -m research.binance_stock_perps run        # 回測 → output/stock_perp
 和 2026-10-18 那次（research/rwa_underlying.py，派網代幣）不一樣的地方：
 - 標的換成「幣安」現在上架的美股/ETF 永續（172 檔，派網那次 62 檔），槓桿/反向 ETF、波動率 ETF 不算。
 - 照 2026-10-20 之後的實盤規則：2H、4H 各自可以同幣同方向各一張（不再兩個週期只做一張）。
-- 加上成本：滑價依幣安合約 30 日平均成交額分級（grid_trading/costs.py）、資金費率（合約期間用實際費率，
+- 加上成本：滑價依幣安合約 30 日平均成交額分級（denny_quant/costs.py）、資金費率（合約期間用實際費率，
   正股期間用該合約的平均費率），手續費每邊 0.05%。
 - 隨機進場對照也算群集標準誤，直接比「策略 − 隨機」，做多做空分開。
 - 幣安合約本身的 2H/4H 是 24 小時切（和實盤交易程式看到的一樣），另外分開看訊號在美股開市/休市時段。
@@ -28,12 +28,12 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from grid_trading.data_cache import data_dir
+from denny_quant.data_cache import data_dir
 import requests
 
 import research.rwa_underlying as ru
-from grid_trading.costs import _ns, fetch_funding, slippage_bps
-from grid_trading.pit_universe import fetch_symbol
+from denny_quant.costs import _ns, fetch_funding, slippage_bps
+from denny_quant.pit_universe import fetch_symbol
 from research.exit_unify import per_interval
 from research.stop_research import LIVE_ATR, MIN_STOP_PCT, cluster_key, cluster_stats
 from research.exit_unify import account
@@ -56,7 +56,7 @@ ADV: pd.Series = pd.Series(dtype=float)
 
 def _listing_dates() -> list[tuple[str, str | None]]:
     import re
-    from grid_trading.pit_universe import LISTING, UM_KLINES, _list_prefixes
+    from denny_quant.pit_universe import LISTING, UM_KLINES, _list_prefixes
     s = requests.Session()
     names = sorted(p[len(UM_KLINES):].strip("/") for p in _list_prefixes(UM_KLINES, s))
     names = [n for n in names if n.endswith("USDT") and "_" not in n and n.isascii()]

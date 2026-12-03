@@ -17,8 +17,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading.costs import FUNDING_CACHE_DIR, _load_funding, apply_costs
-from grid_trading.pit_universe import fetch_symbol
+from denny_quant.costs import FUNDING_CACHE_DIR, _load_funding, apply_costs
+from denny_quant.pit_universe import fetch_symbol
 from research.experiments import log_experiment, required_t, trials
 from research.pit_backtest import book
 from research.stop_research import cluster_key

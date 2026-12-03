@@ -16,7 +16,7 @@ EMA12 要和收盤一起在通道外）。這裡測換通道或加上長通道�
 幣池：時點幣池（當月成交額前 100，含下市幣）＋ 滑價 + 資金費率；另看「再加日均成交額 >= 5,000 萬 U」（接近實盤）。
 判斷：和 base 比（同一個帳本規則），加上驗證關卡（多重檢定 t、群集 SE、樣本內外、年度、與實盤相關性）。
 
-先 python -m grid_trading.pit_universe（建幣池），再
+先 python -m denny_quant.pit_universe（建幣池），再
 python -m research.vegas_params run      → output/vp_trades.csv.gz
 python -m research.vegas_params report   → output/vp_summary.csv、vp_yearly.csv，印出比較
 報告：reports/signals/report_vegas_params_20261120.md
@@ -33,9 +33,9 @@ import numpy as np
 import pandas as pd
 
 import research.entry_research as er
-from grid_trading import indicators as ind
-from grid_trading.costs import apply_costs, fetch_funding
-from grid_trading.pit_universe import coin_of, fetch_symbol, membership
+from denny_quant import indicators as ind
+from denny_quant.costs import apply_costs, fetch_funding
+from denny_quant.pit_universe import coin_of, fetch_symbol, membership
 from research.pit_backtest import KLINE, PLAN, START, book, snapshot_symbols
 
 OUT = Path("output")

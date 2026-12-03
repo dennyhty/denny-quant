@@ -1,7 +1,7 @@
 """訂單流策略回測：python -m research.orderflow_backtest [--tf 4h] [--out output/orderflow]
 
 資料：幣安 USDT 永續 1H 月檔（含主動買入量）＋每日 metrics（持倉量、多空比），先用
-grid_trading.binance_history.fetch_binance(coin, "1h", flow=True) 和 grid_trading.binance_metrics.fetch_metrics 下載。
+denny_quant.binance_history.fetch_binance(coin, "1h", flow=True) 和 denny_quant.binance_metrics.fetch_metrics 下載。
 名單是 universe.TOP100 裡幣安有合約的幣。出場和 vegas_trend 相同（1.5 ATR 停損、TP 1/2/3R、40 天時間出場）。
 
 輸出：
@@ -25,14 +25,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading import signals
-from grid_trading.data_cache import data_dir
-from grid_trading.orderflow import add_features, flow_bars
-from grid_trading.signals import orderflow  # noqa: F401  登記訂單流策略
-from grid_trading.signals.evaluate import split_summary, trades_for
-from grid_trading.signals.strategy import LONG, SHORT, Signal
-from grid_trading.signals.tracker import track
-from grid_trading.universe import TOP100
+from denny_quant import signals
+from denny_quant.data_cache import data_dir
+from denny_quant.orderflow import add_features, flow_bars
+from denny_quant.signals import orderflow  # noqa: F401  登記訂單流策略
+from denny_quant.signals.evaluate import split_summary, trades_for
+from denny_quant.signals.strategy import LONG, SHORT, Signal
+from denny_quant.signals.tracker import track
+from denny_quant.universe import TOP100
 
 SPLIT = pd.Timestamp("2024-01-01", tz="UTC")
 FEE = 0.0005

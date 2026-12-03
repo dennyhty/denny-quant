@@ -22,7 +22,7 @@
 - 改用 CoinMarketCap 的真實名單後結論不變（手動名單時是 +0.008R 和 -0.097R）。
 
 ## 名單說明
-市值名單是 2026-10-12 從 CoinMarketCap 抓下來的前 100 名，扣掉穩定幣後，派網有永續合約的共 88 個。沒有合約的 LEO、XAUt、M、BGB、MORPHO、GT、JST、KCS、XDC、FLR、NEXO 不遞補。名單在 `grid_trading/universe.py`，用 `fetch_cmc_top()` 可以重抓。
+市值名單是 2026-10-12 從 CoinMarketCap 抓下來的前 100 名，扣掉穩定幣後，派網有永續合約的共 88 個。沒有合約的 LEO、XAUt、M、BGB、MORPHO、GT、JST、KCS、XDC、FLR、NEXO 不遞補。名單在 `denny_quant/universe.py`，用 `fetch_cmc_top()` 可以重抓。
 
 ## 無法驗證或要注意的訊號
 - HIVE、STEEM、CARV：派網沒有合約，無法驗證。

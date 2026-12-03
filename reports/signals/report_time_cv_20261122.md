@@ -119,5 +119,5 @@
   - `cv_walkforward_20261122.csv`：每年選到哪組。
   - `cv_cpcv_splits_20261122.csv`：45 種切法。
   - `cv_stable_configs_20261122.csv`：每家族最穩的設定。
-- 重跑：先 `python -m grid_trading.pit_universe`、`python -m research.pit_backtest`，再依序跑各 `python -m research.cv_export_*`，最後 `python -m research.cv_all`。全部大約要 3～4 小時（4 核）。
+- 重跑：先 `python -m denny_quant.pit_universe`、`python -m research.pit_backtest`，再依序跑各 `python -m research.cv_export_*`，最後 `python -m research.cv_all`。全部大約要 3～4 小時（4 核）。
 - 這次沒有新增試驗，用的都是原本登記的設定，所以實驗帳本的試驗數不變（1,926 組，門檻 t 4.05）。

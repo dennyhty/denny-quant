@@ -31,8 +31,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading import indicators as ind
-from grid_trading.universe import TOP100
+from denny_quant import indicators as ind
+from denny_quant.universe import TOP100
 from research.stop_research import (LIVE_ATR, MAX_BARS, MIN_STOP_PCT, PLANS, SPLIT, busy_filter, cluster_stats,
                            load_frame, sim_many, summarize)
 

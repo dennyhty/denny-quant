@@ -28,8 +28,8 @@ import numpy as np
 import pandas as pd
 
 import research.web_strategies as ws
-from grid_trading.costs import apply_costs
-from grid_trading.pit_universe import membership
+from denny_quant.costs import apply_costs
+from denny_quant.pit_universe import membership
 from research.candidates_common import (START, compare_with, daily_series, in_pool, one_at_a_time, pool_table, split,
                                         stats, vegas_book)
 from research.experiments import log_experiment, read_ledger

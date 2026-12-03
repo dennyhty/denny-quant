@@ -1,4 +1,4 @@
-"""Telegram 推播：只剩 send()，由 VPS 上的自動交易（grid_trading/trader/bot.py）呼叫。
+"""Telegram 推播：只剩 send()，由 VPS 上的自動交易（denny_quant/trader/bot.py）呼叫。
 網站（GitHub Actions 的 pages.yml）2026-11-06 起不再推播。
 
 Bot Token 和 Chat ID 由呼叫的人從環境變數 TELEGRAM_BOT_TOKEN、TELEGRAM_CHAT_ID 讀，不寫進程式或檔案。

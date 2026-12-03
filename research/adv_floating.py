@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 import research.pit_backtest as pb
-from grid_trading.pit_universe import monthly_volume
+from denny_quant.pit_universe import monthly_volume
 from research.universe_buckets import OUT, stats
 from research.validation_gate import GateConfig, evaluate
 

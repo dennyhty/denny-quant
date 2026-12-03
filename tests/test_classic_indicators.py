@@ -2,9 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from grid_trading import classic_indicators as ci
-from grid_trading.signals.strategy import LONG, SHORT, Signal
-from grid_trading.signals.tracker import track
+from denny_quant import classic_indicators as ci
+from denny_quant.signals.strategy import LONG, SHORT, Signal
+from denny_quant.signals.tracker import track
 
 numba = pytest.importorskip("numba")  # 研究程式才用到 numba
 from research import classic_indicator_study as cs  # noqa: E402

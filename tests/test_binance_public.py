@@ -1,4 +1,4 @@
-from grid_trading import binance_public as bp
+from denny_quant import binance_public as bp
 
 
 class FakeApi:

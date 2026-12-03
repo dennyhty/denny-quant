@@ -22,9 +22,9 @@ import pandas as pd
 import research.entry_research as er
 from research.exit_unify import STYLES, dedupe, per_interval
 from research.stop_research import load_frame
-from grid_trading.signals.strategy import LONG
-from grid_trading.signals.vegas_trend import VegasTrend
-from grid_trading.universe import TOP100
+from denny_quant.signals.strategy import LONG
+from denny_quant.signals.vegas_trend import VegasTrend
+from denny_quant.universe import TOP100
 
 FEE = 0.0005
 

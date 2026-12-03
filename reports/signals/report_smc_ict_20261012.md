@@ -127,7 +127,7 @@ SMC 的說法很多，下面每一點都選了一種，括號裡是沒選的另�
 
 ## 檔案
 
-- 程式：`grid_trading/smc.py`（結構定義）、`smc_backtest.py`（回測和隨機基準）。
+- 程式：`denny_quant/smc.py`（結構定義）、`smc_backtest.py`（回測和隨機基準）。
 - `smc_summary_20261012.csv`：252 組 × 兩種成本 × 三段期間。
 - `smc_candidates_20261012.csv`：候選組合和維加斯，分期間和隨機基準比較。
 - `smc_robust_20261012.csv`：參數穩定度表。

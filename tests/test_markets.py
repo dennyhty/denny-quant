@@ -1,4 +1,4 @@
-from grid_trading.markets import COMMODITY, CRYPTO, STOCK, classify, display_name
+from denny_quant.markets import COMMODITY, CRYPTO, STOCK, classify, display_name
 
 
 def test_tokenized_stocks_end_with_x():

@@ -1,6 +1,6 @@
 # 誠實版回測：時點幣池 + 滑價與資金費率（2026-10-20）
 
-Denny 問策略報酬是不是每年變差。先修兩個讓舊回測偏樂觀的地方，再重跑實盤維加斯（4H + 2H，1/3/5R 各平 1/4，2H、4H 同幣同向兩張都做，每筆 0.25% 風險，每邊手續費 0.05%）。程式：`research/pit_backtest.py`、`grid_trading/pit_universe.py`、`grid_trading/costs.py`；明細 `signals/pit_yearly_20261020.csv`。
+Denny 問策略報酬是不是每年變差。先修兩個讓舊回測偏樂觀的地方，再重跑實盤維加斯（4H + 2H，1/3/5R 各平 1/4，2H、4H 同幣同向兩張都做，每筆 0.25% 風險，每邊手續費 0.05%）。程式：`research/pit_backtest.py`、`denny_quant/pit_universe.py`、`denny_quant/costs.py`；明細 `signals/pit_yearly_20261020.csv`。
 
 ## 做了什麼
 

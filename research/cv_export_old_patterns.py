@@ -13,10 +13,10 @@ python -m research.cv_export_old_patterns [--only fam] [--max-syms N]
   orderflow            訂單流（orderflow_backtest）：112 組 x 4H/2H = 224 組（需要主動買量與 OI／多空比 metrics，見 notes）
 
 和原研究的共同差異（每個家族的 notes 也會寫）：
-  1. 幣池：改成時點幣池（上個月成交額前 100 的幣安 USDT 永續，grid_trading.pit_universe.membership）；
+  1. 幣池：改成時點幣池（上個月成交額前 100 的幣安 USDT 永續，denny_quant.pit_universe.membership）；
      原研究用 84/100 個今天的市值前 100 快照。進場月份不在池內的訊號直接不做（先篩池，再做「同一個幣同時一張」）。
   2. 資料：直接用幣安原始代號的永續 K 線（fetch_symbol），2020-01-01 起進場；不接現貨、不做改名接續。
-  3. 成本：模擬內每邊手續費 0.05%（原研究就有），再用 grid_trading.costs.apply_costs 加滑價（依 30 日均成交額分級）和資金費率 -> r_net。
+  3. 成本：模擬內每邊手續費 0.05%（原研究就有），再用 denny_quant.costs.apply_costs 加滑價（依 30 日均成交額分級）和資金費率 -> r_net。
   4. 同一個 config 內，同週期同一個幣同時只持一張。
   5. workers=1（單一行程）。
 """
@@ -32,9 +32,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading import indicators as ind
-from grid_trading.costs import apply_costs, fetch_funding
-from grid_trading.pit_universe import coin_of, fetch_symbol, membership
+from denny_quant import indicators as ind
+from denny_quant.costs import apply_costs, fetch_funding
+from denny_quant.pit_universe import coin_of, fetch_symbol, membership
 from research.pit_backtest import KLINE, START
 
 OUT = Path("output/cv_ledgers")
@@ -138,7 +138,7 @@ def fam_vegas_entry(mem, pit, symbols):
     import research.entry_research as er
     er.load_frame = _patched_load_frame
     er.load_funding = _funding_daily
-    from grid_trading.universe import TOP100
+    from denny_quant.universe import TOP100
     mcap = {c: k for k, c in enumerate(TOP100)}
     rows = []
     for iv in ("4H", "2H"):
@@ -240,8 +240,8 @@ def fetch_1h(sym: str) -> pd.DataFrame:
 
 def smc_simulate(df, setups, symbol, tf_h, fee, pool_ok, adv, expiry=20, cancel_r=2.0, max_days=40):
     """複製 smc_backtest.simulate，只多了「成交（進場）當下要在時點幣池內」的檢查和 adv、risk_pct 輸出。"""
-    from grid_trading.signals.strategy import LONG, Signal
-    from grid_trading.signals.tracker import track
+    from denny_quant.signals.strategy import LONG, Signal
+    from denny_quant.signals.tracker import track
     from research.smc_backtest import TP_R
     times = df["time"]
     high, low = df["high"].to_numpy(), df["low"].to_numpy()
@@ -292,7 +292,7 @@ def smc_simulate(df, setups, symbol, tf_h, fee, pool_ok, adv, expiry=20, cancel_
 
 
 def fam_smc(mem, pit, symbols, tfs=("1H", "2H", "4H")):
-    from grid_trading import smc
+    from denny_quant import smc
     from research.smc_backtest import HTF_HOURS, TF_HOURS, config_name, configs, htf_trend_for, tf_bars
     cfgs = [(c, config_name(c)) for c in configs()]
     pitset = set(zip(mem["symbol"], mem["month"]))
@@ -336,7 +336,7 @@ FRAMES = {}
 
 def _frame(sym: str, tf: str):
     """複製 threads_strategies.frame：改用幣安原始代號；同時記下時間與 adv，匯出時用。"""
-    from grid_trading.history import resample
+    from denny_quant.history import resample
     from research.threads_strategies import TFS
     df = fetch_1h(sym)
     if len(df) < 24 * 250:
@@ -498,7 +498,7 @@ def flow_1h(sym: str) -> pd.DataFrame:
     import os
     import requests
     from concurrent.futures import ThreadPoolExecutor
-    from grid_trading.binance_history import _months, _read_zip, clean
+    from denny_quant.binance_history import _months, _read_zip, clean
     path = SYM_DIR / f"{sym}_1h_flow.csv.gz"
     if not path.exists():
         session = requests.Session()
@@ -522,7 +522,7 @@ def metrics_1h(sym: str, fetch: bool = True) -> pd.DataFrame:
     import os
     import requests
     from concurrent.futures import ThreadPoolExecutor
-    from grid_trading import binance_metrics as bm
+    from denny_quant import binance_metrics as bm
     path = SYM_DIR / f"{sym}_metrics_1h.csv.gz"
     if not path.exists():
         if not fetch:
@@ -557,7 +557,7 @@ def metrics_1h(sym: str, fetch: bool = True) -> pd.DataFrame:
 
 def flow_bars_sym(sym: str, rule: str, with_oi: bool) -> pd.DataFrame:
     """orderflow.flow_bars 的幣安代號版。"""
-    from grid_trading.orderflow import FLOW_AGG, HOURS, METRIC_COLS
+    from denny_quant.orderflow import FLOW_AGG, HOURS, METRIC_COLS
     k = flow_1h(sym)
     if k.empty:
         return k
@@ -578,10 +578,10 @@ def flow_bars_sym(sym: str, rule: str, with_oi: bool) -> pd.DataFrame:
 
 
 def fam_orderflow(mem, pit, symbols, with_oi=True, tfs=("4h", "2h")):
-    from grid_trading import signals
-    from grid_trading.orderflow import add_features
-    from grid_trading.signals import orderflow as _of  # noqa: F401
-    from grid_trading.signals.tracker import track
+    from denny_quant import signals
+    from denny_quant.orderflow import add_features
+    from denny_quant.signals import orderflow as _of  # noqa: F401
+    from denny_quant.signals.tracker import track
     from research.orderflow_backtest import MAX_BARS, grid
     cfgs = grid()
     if not with_oi:

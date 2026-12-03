@@ -24,8 +24,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading.costs import fetch_funding, funding_r_many
-from grid_trading.pit_universe import fetch_symbol, membership
+from denny_quant.costs import fetch_funding, funding_r_many
+from denny_quant.pit_universe import fetch_symbol, membership
 from research.pit_backtest import KLINE, RISK, book
 
 OUT = Path("output")

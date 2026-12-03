@@ -19,7 +19,7 @@
 
    ```bash
    su - trader
-   cd grid-trading
+   cd denny-quant
    git fetch origin
    git checkout origin/claude/project-thread-t012rc -- deploy/trader_feed.py deploy/trader-feed.service
    ```
@@ -37,7 +37,7 @@
 3. 用 root 裝成服務、打開 8787 port：
 
    ```bash
-   cp /home/trader/grid-trading/deploy/trader-feed.service /etc/systemd/system/
+   cp /home/trader/denny-quant/deploy/trader-feed.service /etc/systemd/system/
    systemctl daemon-reload
    systemctl enable --now trader-feed
    ufw allow 8787/tcp                  # 有開 ufw 才需要；VPS 商的防火牆面板也要放行 8787

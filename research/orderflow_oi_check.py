@@ -17,9 +17,9 @@ from pathlib import Path
 import pandas as pd
 
 from research import orderflow_backtest as ob
-from grid_trading import signals
-from grid_trading.orderflow import add_features, flow_bars
-from grid_trading.signals.evaluate import trades_for
+from denny_quant import signals
+from denny_quant.orderflow import add_features, flow_bars
+from denny_quant.signals.evaluate import trades_for
 
 CONFIGS = {
     f"oi n{n} k{k} {mode}{' +trend' if trend else ''}": {"n": n, "k": k, "mode": mode, "trend_filter": trend}

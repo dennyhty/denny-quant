@@ -27,10 +27,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading import indicators as ind
-from grid_trading.binance_history import load
-from grid_trading.history import resample
-from grid_trading.universe import TOP100
+from denny_quant import indicators as ind
+from denny_quant.binance_history import load
+from denny_quant.history import resample
+from denny_quant.universe import TOP100
 from stop_research import SPLIT, busy_filter, cluster_stats, sim_many
 
 OUT = Path("output")

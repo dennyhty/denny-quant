@@ -10,7 +10,7 @@ import pandas as pd
 
 from research import alt_momentum as am
 from research import alt_strategies as st
-from grid_trading.altsim import TRAIN, VALID, load_bars, random_null, stats, window, coins, FEE
+from denny_quant.altsim import TRAIN, VALID, load_bars, random_null, stats, window, coins, FEE
 
 warnings.filterwarnings("ignore")
 ALL = (TRAIN[0], VALID[1])

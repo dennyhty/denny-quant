@@ -1,7 +1,7 @@
 # 量化交易系統（幣安 USDT 永續）
 
 用量化方法交易幣安 USDT 本位永續合約：網站和 Telegram 推播實盤維加斯 4H / 2H 的訊號，
-VPS 上的自動交易程式（`grid_trading/trader`）照同一份規則在幣安下單。金鑰只放在 VPS，不進 git。
+VPS 上的自動交易程式（`denny_quant/trader`）照同一份規則在幣安下單。金鑰只放在 VPS，不進 git。
 
 **2026-10-20 起網站只掃幣安**：K 線、現價、合約名單都來自幣安，派網、觀察組（SMC、訂單流、突破追多）、
 美股/商品分頁都拿掉了。下面提到派網、觀察組、下單計算的段落是之前的紀錄，研究結論仍然有效。
@@ -12,11 +12,10 @@ VPS 上的自動交易程式（`grid_trading/trader`）照同一份規則在幣�
 - [研究報告索引](reports/README.md)：所有回測研究和結論
 - 實盤策略說明：[維加斯順勢](docs/strategy_vegas_trend.md)、[4H 詳解](docs/strategy_vegas_trend_4H_詳解.md)
 
-repo 原名 grid-trading，2026-11-24 改名為 denny-quant。網格策略在 2026-10-12 回測全部虧損後放棄，現在是訊號式交易；
-Python 套件名稱 `grid_trading` 是歷史命名，為了不動到 import 沿用不改。VPS 上的資料夾 `/home/trader/grid-trading` 也維持原名。
+網格策略在 2026-10-12 回測全部虧損後放棄，現在是訊號式交易；Python 套件名稱為 `denny_quant`，VPS 資料夾為 `/home/trader/denny-quant`。
 
 ```
-grid_trading/     資料、指標、策略（grid_trading/signals/）
+denny_quant/     資料、指標、策略（denny_quant/signals/）
 signal_*.py       網站掃描、推播、回測數字
 research/         研究腳本：python -m research.<名稱>
 reports/          研究報告
@@ -97,7 +96,7 @@ CRO、MNT、OKB、PI 幣安沒有合約，所以是 83 個幣）。網頁以幣�
 40 天逾時是 240 根 K 線，2H 就是 20 天。網頁上方可以切換「全部週期 / 4H / 2H」，回測數字和實盤紀錄兩個週期分開算；
 Telegram 訊息裡會寫週期（例如「BTC/USDT 2H 做多訊號」）。新加一個週期時，補掃到 3 根 K 線以前的舊訊號只記錄、不推播。
 
-加密貨幣名單在 `grid_trading/universe.py`（2026-10-12 的快照）；要改回用成交額門檻：`--crypto-list volume --min-volume 5e6`。
+加密貨幣名單在 `denny_quant/universe.py`（2026-10-12 的快照）；要改回用成交額門檻：`--crypto-list volume --min-volume 5e6`。
 （舊版只看成交額 500 萬以上的 15 個幣：4H 661 筆 +0.019R。）
 
 ### RSI 範圍（2026-10-12 收緊）
@@ -106,18 +105,18 @@ RSI 原本是多單 50～70、空單 30～50，2026-10-12 改成多單 54～70�
 用 2020～2023 年挑設定、2024 年後驗證，或反過來，收緊後每筆期望值和 Sharpe 都比較好，回撤比較小；
 被剔除的那段 RSI（多單 50～54、空單 46～50）平均約 0R。代價是單數少三到四成。
 
-每個訊號的結果記在 `data/ledger.json`（`grid_trading/signals/ledger.py`）：GitHub Pages 每次執行會讀回網站上一份接著寫，
+每個訊號的結果記在 `data/ledger.json`（`denny_quant/signals/ledger.py`）：GitHub Pages 每次執行會讀回網站上一份接著寫，
 還沒結束、但已經超出 7 天顯示範圍的單，會用最新 K 線繼續追蹤到結束。讀不到上一份（不是 404）時不部署，免得紀錄被清空。
 網頁回測區下方顯示實盤紀錄。收緊前那段觀察期留下的 `strict_rsi` 標記還在紀錄裡，舊規則才會進的單不算進實盤成績。
 
 ### 訂單流研究（還沒上線）
 
 主動買賣差（delta、CVD）、持倉量、多空比的策略回測，只用幣安的歷史（派網沒有這些資料）。
-策略在 `grid_trading/signals/orderflow.py`，沒有登記到網頁用的策略清單。
+策略在 `denny_quant/signals/orderflow.py`，沒有登記到網頁用的策略清單。
 
 ```bash
-python -c "from grid_trading.binance_history import fetch_binance; from grid_trading.binance_metrics import fetch_metrics; \
-  from grid_trading.universe import TOP100; [fetch_binance(c, '1h', flow=True) and fetch_metrics(c, '2026-10-11') for c in TOP100]"
+python -c "from denny_quant.binance_history import fetch_binance; from denny_quant.binance_metrics import fetch_metrics; \
+  from denny_quant.universe import TOP100; [fetch_binance(c, '1h', flow=True) and fetch_metrics(c, '2026-10-11') for c in TOP100]"
 python -m research.orderflow_backtest --tf 4h     # 112 組參數、正反向切分、隨機進場對照、過濾 vegas_trend
 python -m research.orderflow_oi_check --tf 4h     # 持倉量 × 價格的擴大參數表和「只看價格」對照
 ```
@@ -132,7 +131,7 @@ python -m research.orderflow_oi_check --tf 4h     # 持倉量 × 價格的擴大
 ## BTC 長期定投（DCA）研究
 
 比較「等低點才買」和每天固定金額定投，同樣的總資金、沒買的錢算現金。BTC 日 K 用幣安現貨（2017-08 起），
-更早的用 CoinMarketCap 補（`grid_trading/spot_history.py`）。
+更早的用 CoinMarketCap 補（`denny_quant/spot_history.py`）。
 
 ```bash
 python -m research.dca_backtest     # 60 條規則 × 分段期間 × 滾動 2/4 年視窗，結果在 output/dca/
@@ -146,8 +145,8 @@ python -m research.dca_backtest     # 60 條規則 × 分段期間 × 滾動 2/4
 
 ### 加新策略
 
-在 `grid_trading/signals/` 新增一個檔案，繼承 `Strategy`、實作 `prepare()`（算指標）和 `check(df, i)`
-（第 i 根收盤時是否進場，回傳方向、SL、三個 TP、資訊），加上 `@register`，再到 `grid_trading/signals/__init__.py` import。
+在 `denny_quant/signals/` 新增一個檔案，繼承 `Strategy`、實作 `prepare()`（算指標）和 `check(df, i)`
+（第 i 根收盤時是否進場，回傳方向、SL、三個 TP、資訊），加上 `@register`，再到 `denny_quant/signals/__init__.py` import。
 之後 `python signal_backtest.py --strategy 新名稱` 回測、`python signal_server.py --strategies vegas_trend 新名稱` 上線。
 
 圖表使用 [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts)（Apache 2.0，放在 `web/vendor/`）。
@@ -175,7 +174,7 @@ python -m research.dca_backtest     # 60 條規則 × 分段期間 × 滾動 2/4
 ### 美股、商品（RWA）
 
 派網的永續合約除了加密貨幣，還有代幣化美股/ETF（代號是股票代號加 X，例如 NVDAX、QQQX、MUX＝美光）和商品
-（XAU 黃金、XAG 白銀、XPT、XPD、WTI、BRENTOIL、NATGAS、COPPER）。分類在 `grid_trading/markets.py`。
+（XAU 黃金、XAG 白銀、XPT、XPD、WTI、BRENTOIL、NATGAS、COPPER）。分類在 `denny_quant/markets.py`。
 
 - 網頁上分成「加密貨幣 / 美股 / 商品」三個分頁。美股和商品的成交額比較小，門檻另外用 `--min-volume-rwa`（預設 30 萬 USDT）。
 - 回測：`python signal_backtest.py --market stock`（或 `commodity`），結果存在 stats 的 `stock|4H` 這種鍵。

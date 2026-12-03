@@ -17,8 +17,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading import indicators as ind
-from grid_trading.altsim import FEE, coins, load_bars, sim, to_frame
+from denny_quant import indicators as ind
+from denny_quant.altsim import FEE, coins, load_bars, sim, to_frame
 
 DAY = 86_400_000_000_000
 MONDAY = pd.Timestamp("2023-01-02", tz="UTC").value // DAY  # 週一的日序號

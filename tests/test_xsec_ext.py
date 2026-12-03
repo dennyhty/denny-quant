@@ -1,10 +1,10 @@
-"""候選 B 延伸版（現貨補長 + 三種對沖）的測試：grid_trading/spot_pit_universe.py 和 research/candidates_xsec_ext.py。
+"""候選 B 延伸版（現貨補長 + 三種對沖）的測試：denny_quant/spot_pit_universe.py 和 research/candidates_xsec_ext.py。
 全部用合成資料，不連網。"""
 import numpy as np
 import pandas as pd
 import pytest
 
-from grid_trading import spot_pit_universe as spu
+from denny_quant import spot_pit_universe as spu
 from research import candidates_xsec as fb
 from research import candidates_xsec_ext as fx
 

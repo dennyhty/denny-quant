@@ -1,6 +1,6 @@
 """幣安「現貨」時點（point-in-time）幣池，給 2017-09 ~ 2019-12 這段合約還沒上市的期間用。
 
-grid_trading.pit_universe 用的是 USDT 永續合約的月檔（2020-01 起才有），這裡用同一套做法換成現貨：
+denny_quant.pit_universe 用的是 USDT 永續合約的月檔（2020-01 起才有），這裡用同一套做法換成現貨：
 
 - 資料：data.binance.vision 現貨 1d 月檔（data/spot/monthly/klines/{代號}/1d/），含已下架的代號
   （VEN、BCC、HSR…在它們活著的月份照樣入選）。每天保留收盤價和成交額（quote_volume，USDT）。
@@ -28,11 +28,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import pandas as pd
-from grid_trading.data_cache import data_dir
+from denny_quant.data_cache import data_dir
 import requests
 
-from grid_trading.binance_history import FILES, LISTING
-from grid_trading.pit_universe import STABLE, TABLE_COLUMNS, _list_prefixes, _session, membership
+from denny_quant.binance_history import FILES, LISTING
+from denny_quant.pit_universe import STABLE, TABLE_COLUMNS, _list_prefixes, _session, membership
 
 SPOT_KLINES = "data/spot/monthly/klines/"
 CACHE_DIR = data_dir("binance_spot_pit")

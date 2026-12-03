@@ -1,8 +1,8 @@
 import numpy as np
 import pandas as pd
 
-from grid_trading import indicators as ind
-from grid_trading import smc
+from denny_quant import indicators as ind
+from denny_quant import smc
 
 
 def _bars(closes, wick=0.5) -> pd.DataFrame:
@@ -55,7 +55,7 @@ def test_setups_have_stop_on_the_right_side():
 
 
 def test_smc_sweep_strategy_signals_are_stable_and_ordered():
-    from grid_trading import signals
+    from denny_quant import signals
 
     df = _random_walk(1500)
     strat = signals.get("smc_sweep")

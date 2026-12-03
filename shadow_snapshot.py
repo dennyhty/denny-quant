@@ -24,12 +24,12 @@ import json
 import sys
 from pathlib import Path
 
-from grid_trading import signals
-from grid_trading.binance_history import binance_symbols  # noqa: F401  (保持和 signal_snapshot 同一套代號規則)
-from grid_trading.binance_public import BinancePublic, from_binance
-from grid_trading.signals import ledger as ledger_mod
-from grid_trading.signals.engine import Engine
-from grid_trading.universe import binance_perp_for, fetch_cmc_top, monthly_top
+from denny_quant import signals
+from denny_quant.binance_history import binance_symbols  # noqa: F401  (保持和 signal_snapshot 同一套代號規則)
+from denny_quant.binance_public import BinancePublic, from_binance
+from denny_quant.signals import ledger as ledger_mod
+from denny_quant.signals.engine import Engine
+from denny_quant.universe import binance_perp_for, fetch_cmc_top, monthly_top
 from signal_server import _sanitize
 
 LIVE_ADV = 3e7  # 交易程式的 --min-adv

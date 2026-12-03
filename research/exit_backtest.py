@@ -28,11 +28,11 @@ import numpy as np
 import pandas as pd
 from numba import njit
 
-from grid_trading.binance_history import load
-from grid_trading.history import resample
-from grid_trading.signals.strategy import LONG
-from grid_trading.signals.vegas_trend import VegasTrend
-from grid_trading.universe import TOP100
+from denny_quant.binance_history import load
+from denny_quant.history import resample
+from denny_quant.signals.strategy import LONG
+from denny_quant.signals.vegas_trend import VegasTrend
+from denny_quant.universe import TOP100
 
 MAX_BARS = 240
 SPLIT = pd.Timestamp("2024-01-01", tz="UTC")

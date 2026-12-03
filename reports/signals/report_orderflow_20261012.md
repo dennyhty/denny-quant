@@ -135,7 +135,7 @@
 
 ## 怎麼做的
 
-- 程式：`orderflow_backtest.py`（112 組參數、正反向切分、隨機對照、過濾維加斯），規則在 `grid_trading/signals/orderflow.py`，K 線和特徵在 `grid_trading/orderflow.py`，metrics 下載在 `grid_trading/binance_metrics.py`。幣安 K 線下載多了 `flow=True`，留下主動買入量。
+- 程式：`orderflow_backtest.py`（112 組參數、正反向切分、隨機對照、過濾維加斯），規則在 `denny_quant/signals/orderflow.py`，K 線和特徵在 `denny_quant/orderflow.py`，metrics 下載在 `denny_quant/binance_metrics.py`。幣安 K 線下載多了 `flow=True`，留下主動買入量。
 - 標準化：每個指標都和該幣自己過去 200 根比（z 分數），只用當根和之前的資料。
 - 每根 K 線的持倉量和多空比，用收盤前最後一筆（約收盤前 5 分鐘）。
 - 檔案（都在 signals/）：

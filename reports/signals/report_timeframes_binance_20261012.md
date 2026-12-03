@@ -116,4 +116,4 @@
 ## 檔案
 
 - `timeframes_binance_crypto_20261012.csv`：完整統計，含各年的筆數和期望值。
-- 重跑方式：先用 `grid_trading.binance_history.fetch_binance(幣, "1h")` 和 `fetch_binance(幣, "1d")` 下載，再執行 `python compare_timeframes.py --group crypto --source binance`。程式在 PR #2。
+- 重跑方式：先用 `denny_quant.binance_history.fetch_binance(幣, "1h")` 和 `fetch_binance(幣, "1d")` 下載，再執行 `python compare_timeframes.py --group crypto --source binance`。程式在 PR #2。

@@ -20,8 +20,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading.costs import FUNDING_CACHE_DIR, _load_funding
-from grid_trading.pit_universe import fetch_symbol
+from denny_quant.costs import FUNDING_CACHE_DIR, _load_funding
+from denny_quant.pit_universe import fetch_symbol
 from research.experiments import log_experiment, required_t, trials
 from research.pit_backtest import KLINE, book
 from research.validation_gate import GateConfig, cluster_t_values, evaluate

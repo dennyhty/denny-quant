@@ -4,7 +4,7 @@ fapi.binance.com 會擋美國的連線（GitHub Actions 的機器在美國，回
 www.binance.com 底下的同一組 /fapi/v1/* 不擋（2026-10-20 在 Actions 上確認過 klines、ticker、exchangeInfo 都是 200）。
 
 網站內部的代號沿用 <幣>_USDT_PERP，<幣> 直接是幣安合約名稱去掉 USDT（例如 1000PEPE_USDT_PERP → 1000PEPEUSDT），
-和 VPS 上自動交易程式（grid_trading/trader）用同一份幣安合約名單。
+和 VPS 上自動交易程式（denny_quant/trader）用同一份幣安合約名單。
 """
 
 from __future__ import annotations

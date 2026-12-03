@@ -1,11 +1,11 @@
 """實盤維加斯的「誠實版」回測：時點幣池（沒有倖存者偏差）＋ 滑價與資金費率（只做分析，不改實盤規則）。
 
-python -m grid_trading.pit_universe        # 先建每月成交額表（data/binance/pit_monthly_volume.csv）
+python -m denny_quant.pit_universe        # 先建每月成交額表（data/binance/pit_monthly_volume.csv）
 python -m research.pit_backtest            → output/pit_trades.csv.gz、output/pit_yearly.csv
 
-舊的回測用的是「今天」的市值前 100 名（grid_trading/universe.py，2026-10-12 的快照），早年被美化：
+舊的回測用的是「今天」的市值前 100 名（denny_quant/universe.py，2026-10-12 的快照），早年被美化：
 當年在榜上、後來下市或跌出榜的幣沒算到。這裡改成每個月只交易「上個月成交額前 100 名」的幣安 USDT 永續合約
-（含後來下市的 LUNA、FTT 等），比較兩種幣池，以及扣掉滑價和資金費率前後（grid_trading/costs.py）。
+（含後來下市的 LUNA、FTT 等），比較兩種幣池，以及扣掉滑價和資金費率前後（denny_quant/costs.py）。
 
 規則和實盤一樣（2026-10-20 起）：4H、2H 都用 1/3/5R 各平 1/4、TP1 後保本、TP2 後移到 TP1、最後 1/4 追蹤 3 ATR，
 止損 1.5 ATR；同一週期同一個幣同時只一張，同幣同向 2H、4H 兩張都做。每筆 0.25% 風險，每邊手續費 0.05%。
@@ -24,12 +24,12 @@ import numpy as np
 import pandas as pd
 
 import research.entry_research as er
-from grid_trading.binance_history import binance_symbols
-from grid_trading.costs import apply_costs
-from grid_trading.pit_universe import coin_of, fetch_symbol, membership
-from grid_trading.signals.strategy import LONG
-from grid_trading.signals.vegas_trend import VegasTrend
-from grid_trading.universe import TOP100
+from denny_quant.binance_history import binance_symbols
+from denny_quant.costs import apply_costs
+from denny_quant.pit_universe import coin_of, fetch_symbol, membership
+from denny_quant.signals.strategy import LONG
+from denny_quant.signals.vegas_trend import VegasTrend
+from denny_quant.universe import TOP100
 from research.exit_unify import per_interval
 from research.stop_research import cluster_key, cluster_stats
 
