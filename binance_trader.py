@@ -9,7 +9,7 @@
 --no-stream（不開即時推送）、--poll-stream 300（推送正常時的輪詢間隔）、
 --min-adv 3e7（維加斯：近 30 天日均成交額低於 3,000 萬 U 的幣不做，0 = 不設）、
 --no-engulf（關掉日線吞沒 engulf_1d，預設開）、--allow-neg-funding-short（維加斯空單在資金費率為負時照做；預設不做）、
---market-neg-funding-max 0.30（幣池三成以上的幣資金費率為負時，維加斯空單都不做；0 = 不設）、--engulf-min-adv 0（日線吞沒自己的成交額門檻，預設不設）、
+--market-neg-funding-max 0.40（幣池四成以上的幣資金費率為負時，維加斯空單都不做；0 = 不設）、--engulf-min-adv 0（日線吞沒自己的成交額門檻，預設不設）、
 --fixed-coins（用固定的舊名單，不每月更新市值前 100 名）、--entry-wait 600（限價進場最多等幾秒）、--taker（進場和止盈改回市價）。
 預設（2026-11-17 起）：進場掛限價單在訊號收盤價、逾時沒成交的部分改市價；止盈掛限價單；止損仍是市價條件單。
 --max-equity 300（資金上限：算倉位的權益最多當 300 U；也可設環境變數 TRADER_MAX_EQUITY，命令列優先）。
@@ -121,8 +121,8 @@ def main(argv: list[str]) -> int:
                     help="日線吞沒的成交額門檻（近 30 天日均，USDT）；預設 0 = 不設。--min-adv 只管維加斯")
     ap.add_argument("--allow-neg-funding-short", action="store_true",
                     help="維加斯空單在資金費率為負時照做（預設不做，2026-12-01 起）")
-    ap.add_argument("--market-neg-funding-max", type=float, default=0.30,
-                    help="幣池裡資金費率為負的幣占比 >= 這個數字時，維加斯空單都不做（預設 0.30，2026-12-01 起；0 = 不設）")
+    ap.add_argument("--market-neg-funding-max", type=float, default=0.40,
+                    help="幣池裡資金費率為負的幣占比 >= 這個數字時，維加斯空單都不做（預設 0.40，2026-12-04 起，原 0.30；0 = 不設）")
     ap.add_argument("--fixed-coins", action="store_true",
                     help="用 denny_quant/universe.py 的固定名單，不每月從 CoinMarketCap 更新市值前 100 名")
     ap.add_argument("--entry-wait", type=float, default=600.0,
