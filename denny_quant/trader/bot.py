@@ -200,6 +200,7 @@ class Store:
         self.leverage: dict[str, int] = data.get("leverage", {})
         # 資金費率過濾掉的單（id -> {kind, text, time}）：網站拿去在訊號上標「資金費率過濾・實盤不做」，只留最近 300 筆
         self.skipped: dict[str, dict] = data.get("skipped", {})
+        self.pool: list[str] = data.get("pool", [])  # 實盤掃描的幣（網站拿去標「不在實盤幣池」）
 
     def backups(self) -> list[Path]:
         """備份檔，新的在前（檔名帶日期，字串排序就是時間順序）。"""
@@ -223,7 +224,7 @@ class Store:
     def save(self) -> None:
         text = json.dumps({"positions": self.positions, "ledger": self.ledger,
                            "processed": self.processed, "setup": self.setup,
-                           "leverage": self.leverage, "skipped": self.skipped}, ensure_ascii=False, indent=1)
+                           "leverage": self.leverage, "skipped": self.skipped, "pool": self.pool}, ensure_ascii=False, indent=1)
         if text == self._last:  # 每分鐘每張單都存一次，沒變就不必重寫
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -379,6 +380,7 @@ class Trader:
             sym = binance_perp_for(coin, listed)
             if sym and sym not in self.symbols:
                 self.symbols[sym] = coin
+        self.store.pool = sorted(self.symbols)
 
     def refresh_coins(self, announce: bool = True) -> None:
         """每月更新要掃描的幣（市值前 100 名）。已經有的持倉不受影響，照常管理到出場。"""
@@ -528,8 +530,10 @@ class Trader:
                 return None, 0
         return self._breadth[1], self._breadth[2]
 
-    def _mark_funding_skip(self, sig: Signal, text: str) -> None:
-        self.store.skipped[pos_id(sig)] = {"kind": "funding", "text": text, "time": int(time.time() * 1000)}
+    def _mark_skip(self, sig: Signal, kind: str, text: str) -> None:
+        """記下沒開單的原因（kind：dup 已有持倉、adv 成交額、funding 單幣資金費率、breadth 全市場資金費率、
+        paused 暫停、cap 持倉上限、size 下單量、balance 讀不到餘額），網站依 kind 標在訊號旁。"""
+        self.store.skipped[pos_id(sig)] = {"kind": kind, "text": text, "time": int(time.time() * 1000)}
         for k in list(self.store.skipped)[:-300]:
             del self.store.skipped[k]
         self.store.save()
@@ -537,10 +541,12 @@ class Trader:
     def try_open(self, sig: Signal) -> None:
         head = f"{_pair(sig.symbol)} {_slot(sig.strategy, sig.interval)} {_side_text(sig.side)}訊號 @ {sig.price:.6g}"
         reason = self.blocked(sig)
+        kind = "dup" if reason else ""
         adv = (sig.info or {}).get("adv_usdt")
         min_adv = self.cfg.engulf_min_adv if sig.strategy == ENGULF else self.cfg.min_adv
         if not reason and min_adv > 0 and adv is not None and adv < min_adv:
             reason = f"近 30 天日均成交額 {adv / 1e4:,.0f} 萬 U，低於門檻 {min_adv / 1e4:,.0f} 萬 U"
+            kind = "adv"
         if not reason and self.cfg.skip_neg_funding_short and sig.strategy == VEGAS and sig.side != LONG:
             try:
                 rate = self.data.last_funding_rate(sig.symbol)
@@ -549,29 +555,34 @@ class Trader:
                 rate = None
             if rate is not None and rate < 0:
                 reason = f"資金費率 {rate * 100:.4f}% 為負（空單擁擠）"
-                self._mark_funding_skip(sig, reason)
+                kind = "funding"
         if not reason and self.cfg.market_neg_funding_max > 0 and sig.strategy == VEGAS and sig.side != LONG:
             share, n = self.market_neg_funding()
             if share is not None and share >= self.cfg.market_neg_funding_max:
                 reason = (f"全市場 {share:.0%} 的幣資金費率為負（{n} 個幣，門檻 {self.cfg.market_neg_funding_max:.0%}），"
                           f"空單普遍擁擠")
-                self._mark_funding_skip(sig, reason)
+                kind = "breadth"
         if not reason and self.paused():
             reason = f"已暫停開新倉（pause 或 pause-{self.cfg.mode} 檔存在）"
+            kind = "paused"
         if not reason and not can_open(len(self.store.positions), self.cfg.rules):
             reason = f"同時持倉已達上限 {self.cfg.rules.max_open} 張"
+            kind = "cap"
         if reason:
+            self._mark_skip(sig, kind, reason)
             self.notify(f"{head}，不做：{reason}")
             return
         mult = risk_multiplier(self.store.ledger, self.cfg.rules)
         try:
             equity = self.broker.equity(self.store)
         except Exception as e:  # 讀不到餘額也不能讓整輪掃描中斷（沒存「已處理」會每 30 秒重掃一次）
+            self._mark_skip(sig, "balance", f"讀不到帳戶餘額（{e}）")
             self.notify(f"{head}，不做：讀不到帳戶餘額（{e}）")
             return
         size, why = plan_size(equity, self.cfg.risk * mult, sig.price, sig.sl, self.filters[sig.symbol],
                               tuple(sig.exit.get("portions") or (0.25, 0.25, 0.25)), self.cfg.max_risk)
         if size is None:
+            self._mark_skip(sig, "size", why)
             self.notify(f"{head}，不做：{why}")
             return
         try:

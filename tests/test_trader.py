@@ -1973,6 +1973,7 @@ def test_vegas_short_skipped_when_funding_negative(tmp_path):
     assert "不做" in sink[-1] and "資金費率" in sink[-1] and "-0.0200%" in sink[-1]
     sk = tr.store.skipped      # 網站靠這個標「資金費率過濾・實盤不做」，要存進狀態檔
     assert len(sk) == 1 and next(iter(sk.values()))["kind"] == "funding"
+    assert tr.store.pool == sorted(tr.symbols)
     assert Store(tmp_path / "testnet.json").skipped == sk
     tr.try_open(make_signal(side=LONG, t=T0 + pd.Timedelta(hours=2)))      # 多單不受影響
     assert len(tr.store.positions) == 1
@@ -2031,3 +2032,20 @@ def test_market_wide_below_threshold_or_too_few_coins(tmp_path):
     tr2, _ = _breadth_trader(tmp_path / "b", rates2)
     tr2.try_open(make_signal(side=SHORT))
     assert len(tr2.store.positions) == 1
+
+
+def test_every_skip_reason_is_recorded_for_the_site(tmp_path):
+    ex = FakeExchange()
+    cfg = Config(mode="testnet", state_dir=tmp_path, coins=["X"], min_adv=5e7)
+    tr = Trader(cfg, ex, LiveBroker(ex, ex, cfg), Notifier("test", sink=[]), {"XUSDT": F})
+    low = make_signal(side=LONG)
+    low.info = {"adv_usdt": 1e6}
+    tr.try_open(low)
+    assert tr.store.skipped[pos_id(low)]["kind"] == "adv"
+    tr.cfg.min_adv = 0
+    ok = make_signal(side=LONG, t=T0 + pd.Timedelta(hours=2))
+    tr.try_open(ok)
+    assert len(tr.store.positions) == 1 and pos_id(ok) not in tr.store.skipped
+    dup = make_signal(side=LONG, t=T0 + pd.Timedelta(hours=4))
+    tr.try_open(dup)
+    assert tr.store.skipped[pos_id(dup)]["kind"] == "dup"
