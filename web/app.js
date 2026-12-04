@@ -174,7 +174,7 @@ async function refresh() {
   if (!btSummary["4H+2H"]) {
     try { btSummary = await api(`perf/summary.json?v=${APP_VERSION || ""}`); } catch { /* 本機模式沒有這個檔 */ }
   }
-  if (STATIC) await loadFundingSkips();
+  if (STATIC) await loadSkipInfo();
   handleNotifications();
   renderList();
   if (current) {
@@ -261,19 +261,44 @@ function advChip(s) {
   return `<span class="chip warn-chip" title="近 30 天日均成交額 ${Math.round(adv / 1e4).toLocaleString()} 萬 U，低於 3,000 萬，實盤不做">成交額不足・實盤不做</span>`;
 }
 
-/** 資金費率過濾：交易程式把被濾掉的單記在 trader.json 的 skipped，網站依訊號 id 對上，標在訊號旁。 */
-let fundingSkips = {};
-function skipKey(s) { return `${s.symbol.replace("_USDT_PERP", "USDT")}|${s.interval}|${s.side}|${Math.round(s.time / 1000)}`; }
-function fundingChip(s) {
-  const k = fundingSkips[skipKey(s)];
-  if (!k || s.strategy !== "vegas_trend") return "";
-  return `<span class="chip warn-chip" title="${esc(k.text)}。維加斯空單規則：該幣最近一次資金費率為負，或幣池 30% 以上的幣資金費率為負，實盤不做（2026-12-01 起）">資金費率過濾・實盤不做</span>`;
+/** 交易程式沒開單的原因：記在 trader.json 的 skipped（依訊號 id 對上），加上實盤幣池（pool，不在裡面的幣不掃描）。
+ *  成交額不足由 advChip 另外標（不用等交易程式回報）。 */
+let skipInfo = {};
+let livePool = null;
+let takenIds = new Set();
+const SKIP_LABEL = {
+  funding: ["資金費率過濾・實盤不做", "維加斯空單規則：該幣最近一次資金費率為負（2026-12-01 起）"],
+  breadth: ["全市場資金費率過濾・實盤不做", "維加斯空單規則：幣池 40% 以上的幣資金費率為負（2026-12-04 起，原 30%）"],
+  dup: ["已有同向持倉・實盤不做", "同幣、同週期、同策略已經有一張單"],
+  paused: ["暫停開倉・實盤不做", "實盤暫停開新倉"],
+  cap: ["持倉已達上限・實盤不做", "同時持倉數已達上限"],
+  size: ["下單量不足・實盤不做", "算出來的下單量太小，或最小下單量造成的風險超過上限"],
+  balance: ["讀不到餘額・實盤不做", "當時讀不到帳戶餘額"],
+};
+function skipKey(s) {
+  const base = `${s.symbol.replace("_USDT_PERP", "USDT")}|${s.interval}|${s.side}|${Math.round(s.time / 1000)}`;
+  return s.strategy === "vegas_trend" ? base : `${base}|${s.strategy}`;
 }
-async function loadFundingSkips() {
+function skipChip(s) {
+  const k = skipInfo[skipKey(s)];
+  const lab = k && SKIP_LABEL[k.kind];
+  if (lab) return `<span class="chip warn-chip" title="${esc(k.text)}。${lab[1]}">${lab[0]}</span>`;
+  // 幣不在實盤掃描的名單裡（市值前 100 ∩ 幣安永續），交易程式根本不會看到這個訊號
+  // 名單每月更新：只看本月（UTC）的訊號；已經開了單的不標
+  const d = new Date(), monthStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+  if (livePool && s.time >= monthStart && !takenIds.has(skipKey(s)) && !livePool.has(s.symbol.replace("_USDT_PERP", "USDT")))
+    return `<span class="chip warn-chip" title="這個幣不在實盤掃描的名單（當月市值前 100 且幣安有永續）">不在實盤幣池・實盤不做</span>`;
+  return "";
+}
+async function loadSkipInfo() {
   try {
     const t = await api(`data/trader.json?t=${Date.now()}`);
-    fundingSkips = {};
-    for (const bk of ["testnet", "live"]) for (const [k, v] of Object.entries(((t.books || {})[bk] || {}).skipped || {})) fundingSkips[k] = v;
+    skipInfo = {};
+    const bk = (t.books || {});
+    const book = bk.live || bk.testnet || {};   // 以實盤為準（沒有實盤才看測試網）
+    skipInfo = book.skipped || {};
+    takenIds = new Set([...(book.positions || []), ...(book.ledger || [])].map((x) => x.id));
+    livePool = (book.pool || []).length ? new Set(book.pool) : null;
   } catch { /* 本機模式或還沒有資料 */ }
 }
 
@@ -292,7 +317,7 @@ function cardHtml(s) {
   return `<div class="panel card" data-id="${esc(s.id)}">
     <div class="row1"><span class="side ${s.side}">${s.side === "LONG" ? "做多" : "做空"}</span>
       <span class="pair">${coinHtml(s)}</span>
-      <span class="chip">${s.label}</span>${advChip(s)}${fundingChip(s)}
+      <span class="chip">${s.label}</span>${advChip(s)}${skipChip(s)}
       <span class="status ${st.cls}">${st.text}</span></div>
     <div class="meta">${esc(title)} · ${ago(s.time)} · ${s.exit && s.exit.limit ? "掛單價" : "訊號價"} ${fp(s.price)}</div>
     ${s.exit && s.exit.limit ? `<div class="meta">掛單在吞沒 K 實體一半，${s.exit.fill_bars || 3} 天內沒成交就取消</div>` : ""}
@@ -343,7 +368,7 @@ function renderDetailHead() {
   const i = s.info || {};
   const a = btFor(s.interval);
   $("detail-head").innerHTML = `<div class="dh">
-    <div class="row1"><span class="pair">${pair(s.symbol)}</span><span class="chip">${s.label}</span>${advChip(s)}${fundingChip(s)}
+    <div class="row1"><span class="pair">${pair(s.symbol)}</span><span class="chip">${s.label}</span>${advChip(s)}${skipChip(s)}
       <span class="dir ${s.side === "LONG" ? "up" : "down"}">${s.side}</span></div>
     <div class="muted">訊號時間 ${fmtTime(s.time)}（${s.label} K 線收盤確認）· UTC+8</div>
     <div class="prices"><div><span class="muted">${s.exit && s.exit.limit ? "掛單價" : "訊號價格"}</span><b class="num">${fp(s.price)}</b></div>
