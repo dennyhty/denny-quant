@@ -12,8 +12,8 @@
 > 幣安有 USDT 永續合約的才做，整個月沿用；交易程式另外要近 30 天日均成交額 ≥ 3,000 萬 U（2026-11-21 起，原 5,000 萬；見報告補充一節）。名單存在 `trader_state/universe.json`
 > 和網站 `state.json` 的 universe；抓不到就沿用上個月的。`--fixed-coins` 改回固定名單。依據 `reports/signals/report_universe_buckets_20261120.md`。
 > **2026-12-01 更新**：交易程式（測試網、實盤）的維加斯空單，進場前最近一次已結算的資金費率為負就不做（推播「不做：資金費率…為負」）；
-> 查不到費率照做，多單和日線吞沒不受影響，`--allow-neg-funding-short` 關掉。另外幣池裡 30% 以上的幣資金費率為負時，維加斯空單都不做
-（`--market-neg-funding-max 0.30`，0 = 關；依據 `report_funding_breadth_20261201.md`，事先登記並通過）。網站訊號不變，網站回測已照新規則重算；被資金費率濾掉的單，交易程式記在狀態檔 `skipped`（隨 trader.json 到網站），訊號旁標「資金費率過濾・實盤不做」。依據 `reports/signals/report_funding_rs_20261201.md`（事後發現，Denny 決定直接上線）。
+> 查不到費率照做，多單和日線吞沒不受影響，`--allow-neg-funding-short` 關掉。另外幣池裡 40% 以上的幣資金費率為負時（2026-12-04 起，原 30%），維加斯空單都不做
+（`--market-neg-funding-max 0.40`，0 = 關；依據 `report_funding_breadth_20261201.md`，事先登記並通過）。網站訊號不變，網站回測已照新規則重算；被資金費率濾掉的單，交易程式記在狀態檔 `skipped`（隨 trader.json 到網站），訊號旁標「資金費率過濾・實盤不做」。依據 `reports/signals/report_funding_rs_20261201.md`（事後發現，Denny 決定直接上線）。
 > **2026-11-23 更新**：加上第二個實盤策略「日線 EMA8/20 吞沒」`engulf_1d`（網站、Telegram、測試網、實盤都做）：
 > 日線 EMA8 剛和 EMA20 交叉（5 根內）後出現順勢吞沒 K，限價掛在吞沒 K 實體一半、3 天內沒成交就取消（不追市價）；
 > 止損從掛單價算 1.5 ATR，單一 1R 止盈全平，沒有保本和追蹤，成交後 60 根日線沒結束就市價平倉。同幣同時只做一張，

@@ -8,7 +8,7 @@ python -m research.site_performance                    → web/perf/vegas_backte
 損益記在出場那天。最大回撤只看已平倉（每筆出場後的資金），含未平倉浮動損益的回撤會更深。
 2026-12-01 起和實盤一樣：空單進場前最近一次已結算的資金費率為負就不做（被擋掉的單不佔位子）；
 合約上市前（現貨補長的年份）沒有資金費率，照做。--allow-neg-funding-short 看舊規則。
-另外全市場（當月 CMC 前 100 的永續）三成以上的幣資金費率為負時，空單都不做（research/funding_breadth.py 的 B，2020 起；--market-neg-funding-max 0 關掉）。
+另外全市場（當月 CMC 前 100 的永續）四成以上的幣資金費率為負時，空單都不做（research/funding_breadth.py 的 B，2020 起；--market-neg-funding-max 0 關掉）。
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ def market_block(tr: pd.DataFrame, th: float) -> np.ndarray:
     return (tr["side"].to_numpy() < 0) & (np.nan_to_num(b, nan=0.0) >= th)
 
 
-def books(source: str, skip_neg_funding_short: bool = True, market_max: float = 0.30) -> dict[str, pd.DataFrame]:
+def books(source: str, skip_neg_funding_short: bool = True, market_max: float = 0.40) -> dict[str, pd.DataFrame]:
     allt = pd.read_csv(f"output/exit_unify_trades_{source}.csv.gz")
     for c in ("time", "exit_t"):
         allt[c] = pd.to_datetime(allt[c], utc=True)
@@ -211,7 +211,7 @@ def main() -> None:
     ap.add_argument("--source", default="binance_ext", choices=["binance", "binance_ext"])
     ap.add_argument("--out", type=Path, default=Path("web/perf/vegas_backtest.json"))
     ap.add_argument("--allow-neg-funding-short", action="store_true", help="舊規則：資金費率為負照樣做空")
-    ap.add_argument("--market-neg-funding-max", type=float, default=0.30, help="全市場負費率比例門檻（0 = 不設）")
+    ap.add_argument("--market-neg-funding-max", type=float, default=0.40, help="全市場負費率比例門檻（0 = 不設）")
     a = ap.parse_args()
     bk = books(a.source, skip_neg_funding_short=not a.allow_neg_funding_short, market_max=a.market_neg_funding_max)
     t0 = min(b["time"].min() for b in bk.values()).floor("D")
