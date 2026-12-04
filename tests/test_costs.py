@@ -3,8 +3,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from grid_trading import costs
-from grid_trading.costs import apply_costs, funding_r, funding_r_many, slippage_bps, slippage_r
+from denny_quant import costs
+from denny_quant.costs import apply_costs, funding_r, funding_r_many, slippage_bps, slippage_r
 
 
 def make_funding(rate=0.0001, start="2024-01-01", n=30):

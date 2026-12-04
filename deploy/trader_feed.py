@@ -108,6 +108,7 @@ def build(state_dir: Path) -> dict:
             "paused": (state_dir / "pause").exists(),
             "heartbeat": heartbeat(state_dir, mode),
             "positions": [position(p, prices or {}) for p in data.get("positions", {}).values()],
+            "skipped": data.get("skipped", {}),  # 資金費率過濾掉的單，網站標在訊號上
             "ledger": [{**{k: x.get(k) for k in ("id", "symbol", "interval", "side", "opened", "closed", "pnl", "r")},
                         "strategy": x.get("strategy") or "vegas_trend"}  # 舊紀錄沒有策略欄，都是維加斯
                        for x in data.get("ledger", [])],

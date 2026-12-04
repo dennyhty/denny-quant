@@ -15,8 +15,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from grid_trading import indicators as ind
-from grid_trading.spot_history import load_btc_long
+from denny_quant import indicators as ind
+from denny_quant.spot_history import load_btc_long
 from research.exit_unify import SPLIT, account, dedupe, per_interval
 
 

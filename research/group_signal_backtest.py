@@ -19,10 +19,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from grid_trading.breakout import BreakoutConfig, add_indicators, signal_at
-from grid_trading.history import fetch_history
-from grid_trading.pionex import PionexPublic
-from grid_trading.universe import perp_symbols
+from denny_quant.breakout import BreakoutConfig, add_indicators, signal_at
+from denny_quant.history import fetch_history
+from denny_quant.pionex import PionexPublic
+from denny_quant.universe import perp_symbols
 
 # 截圖中的三則訊號（時間已從台北時間換成 UTC）
 KNOWN = [

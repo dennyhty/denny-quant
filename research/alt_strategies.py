@@ -21,9 +21,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading import indicators as ind
-from grid_trading import signals
-from grid_trading.altsim import Bars, coins, load_bars, run_signals, to_frame
+from denny_quant import indicators as ind
+from denny_quant import signals
+from denny_quant.altsim import Bars, coins, load_bars, run_signals, to_frame
 
 DAY = 86_400_000_000_000
 WEEK_ANCHOR = pd.Timestamp("2023-01-02", tz="UTC").value  # 週一 00:00 UTC

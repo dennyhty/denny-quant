@@ -60,10 +60,10 @@ Telegram 和網站的鈴鐺會收到「BTC/USDT 4H 做多訊號 @ 價格」。�
 只有網路上多了新月份才會補抓，不用每個回測都重新下載。
 
 - 位置：`/mnt/project-files/data_cache/`（專案共用資料夾，跨對話保留）。沒有這個資料夾時退回本機 `./data/`
-  （被 .gitignore）；也可以用環境變數 `GRID_DATA_CACHE` 指定。路徑邏輯在 `grid_trading/data_cache.py`。
+  （被 .gitignore）；也可以用環境變數 `GRID_DATA_CACHE` 指定。路徑邏輯在 `denny_quant/data_cache.py`。
 - 格式：一個代號、一個週期一個 `csv.gz`（`binance/{幣}_{週期}.csv.gz`，time 為毫秒），
   不拆小檔，因為共用資料夾是網路磁碟，檔案太多會很慢。
-- **寫新的研究腳本時**：直接用 `grid_trading.binance_history.fetch_binance(coin, "1h")`（會自動讀快取、補新月份）
+- **寫新的研究腳本時**：直接用 `denny_quant.binance_history.fetch_binance(coin, "1h")`（會自動讀快取、補新月份）
   或 `load(coin, "1h")`（只讀快取）。要新增別的資料來源，路徑用 `data_dir("子資料夾")`，不要寫死 `Path("data/...")`。
 - 更新規則：K 線月檔只到上個月月底。檔案已經到上個月，或這個月檢查過（記在 `_checked.json`），就完全不連網；
   否則只下載最後一個月起的新月份再合併。`refresh=True` 才會整個重抓。
@@ -74,7 +74,7 @@ Telegram 和網站的鈴鐺會收到「BTC/USDT 4H 做多訊號 @ 價格」。�
   python -m research.sync_data --intervals 1d --coins BTC ETH
   ```
 - 已經預先抓好 TOP100 的 1h、4h。其他週期、metrics、現貨前段等資料第一次用到時會自動下載並存進同一個資料夾。
-- 不會碰實盤交易程式（`binance_trader.py`、`grid_trading/trader/` 沒有改）。
+- 不會碰實盤交易程式（`binance_trader.py`、`denny_quant/trader/` 沒有改）。
 
 ## 6. 影子紀錄（只記錄不下單）
 

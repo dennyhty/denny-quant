@@ -21,8 +21,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading.indicators import ema, macd, rsi
-from grid_trading.spot_history import load_btc_long
+from denny_quant.indicators import ema, macd, rsi
+from denny_quant.spot_history import load_btc_long
 
 FEE = 0.0005
 GENESIS = pd.Timestamp("2009-01-03")

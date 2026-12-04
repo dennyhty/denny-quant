@@ -109,4 +109,4 @@
 ## 檔案
 
 - `timeframes_crypto_20261012.csv`、`timeframes_rwa_20261012.csv`：完整統計。
-- 重跑方式：`python compare_timeframes.py --group crypto`（或 `rwa`），要先用 `grid_trading.history.fetch_history` 下載 60M、4H、1D 的 K 線。程式在 PR #2。
+- 重跑方式：`python compare_timeframes.py --group crypto`（或 `rwa`），要先用 `denny_quant.history.fetch_history` 下載 60M、4H、1D 的 K 線。程式在 PR #2。

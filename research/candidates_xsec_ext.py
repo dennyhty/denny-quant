@@ -5,7 +5,7 @@
 兩個疑問：(1) 樣本內只有一個多空循環，太短；(2) 獲利可能只是「BTC 對沖 vs 大型山寨」這段行情。
 所以這裡：
 
-1. 現貨補長（grid_trading.spot_pit_universe）：2017-09 ~ 2019-12 用現貨時點幣池（上個月現貨 USDT 成交額前
+1. 現貨補長（denny_quant.spot_pit_universe）：2017-09 ~ 2019-12 用現貨時點幣池（上個月現貨 USDT 成交額前
    min(100, 可選數量)、上個月至少 20 天有量、含已下架、排除穩定幣/法幣/槓桿代幣）和現貨日線收盤價；
    2020-01 起用原本的合約時點幣池和合約日線（和 PR #53 完全相同的面板）。
    - 現貨與合約當成「不同的商品」（現貨欄位代號加 "S:" 前綴），各自算波動、beta、成交額、歷史天數，
@@ -42,7 +42,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading.costs import slippage_bps
+from denny_quant.costs import slippage_bps
 from research.candidates_common import FEE, RISK
 from research.candidates_xsec import (HEDGE, MIN_HIST, Panel, rebalance_days, rolling_beta, scores, select,
                                       target_notional)

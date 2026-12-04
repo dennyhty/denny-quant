@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from grid_trading.breakout import BreakoutConfig, add_indicators, signal_at
+from denny_quant.breakout import BreakoutConfig, add_indicators, signal_at
 
 
 def _uptrend_with_breakout(n: int = 400) -> pd.DataFrame:

@@ -6,14 +6,14 @@
 
 ## 1. 定位
 
-> **2026-10-20 更新**：改成在幣安自動交易（VPS 上的 `grid_trading/trader`），網站只掃幣安 USDT 永續合約
+> **2026-10-20 更新**：改成在幣安自動交易（VPS 上的 `denny_quant/trader`），網站只掃幣安 USDT 永續合約
 > （市值前 100 名裡幣安有合約的），只放實盤維加斯 4H / 2H；派網、觀察組、美股/商品都不再掃描。
 > **2026-11-21 更新**：幣種名單改成每月自動更新：每個月（UTC）第一次掃描時從 CoinMarketCap 抓市值前 100 名（扣穩定幣、不經派網過濾），
 > 幣安有 USDT 永續合約的才做，整個月沿用；交易程式另外要近 30 天日均成交額 ≥ 3,000 萬 U（2026-11-21 起，原 5,000 萬；見報告補充一節）。名單存在 `trader_state/universe.json`
 > 和網站 `state.json` 的 universe；抓不到就沿用上個月的。`--fixed-coins` 改回固定名單。依據 `reports/signals/report_universe_buckets_20261120.md`。
 > **2026-12-01 更新**：交易程式（測試網、實盤）的維加斯空單，進場前最近一次已結算的資金費率為負就不做（推播「不做：資金費率…為負」）；
 > 查不到費率照做，多單和日線吞沒不受影響，`--allow-neg-funding-short` 關掉。另外幣池裡 30% 以上的幣資金費率為負時，維加斯空單都不做
-（`--market-neg-funding-max 0.30`，0 = 關；依據 `report_funding_breadth_20261201.md`，事先登記並通過）。網站訊號不變，網站回測已照新規則重算。依據 `reports/signals/report_funding_rs_20261201.md`（事後發現，Denny 決定直接上線）。
+（`--market-neg-funding-max 0.30`，0 = 關；依據 `report_funding_breadth_20261201.md`，事先登記並通過）。網站訊號不變，網站回測已照新規則重算；被資金費率濾掉的單，交易程式記在狀態檔 `skipped`（隨 trader.json 到網站），訊號旁標「資金費率過濾・實盤不做」。依據 `reports/signals/report_funding_rs_20261201.md`（事後發現，Denny 決定直接上線）。
 > **2026-11-23 更新**：加上第二個實盤策略「日線 EMA8/20 吞沒」`engulf_1d`（網站、Telegram、測試網、實盤都做）：
 > 日線 EMA8 剛和 EMA20 交叉（5 根內）後出現順勢吞沒 K，限價掛在吞沒 K 實體一半、3 天內沒成交就取消（不追市價）；
 > 止損從掛單價算 1.5 ATR，單一 1R 止盈全平，沒有保本和追蹤，成交後 60 根日線沒結束就市價平倉。同幣同時只做一張，
@@ -32,9 +32,9 @@
 
 ```
 資料層        派網公開 API（即時 K 線、下單限制）  幣安歷史月檔（2020 年起，回測主資料）  幣安持倉量
-   │          grid_trading/pionex.py            grid_trading/binance_history.py       grid_trading/binance_live.py
+   │          denny_quant/pionex.py            denny_quant/binance_history.py       denny_quant/binance_live.py
    ▼
-策略層        grid_trading/signals/*.py：每個策略繼承 Strategy，prepare() 算指標、check() 判斷進場、exit_plan() 出場
+策略層        denny_quant/signals/*.py：每個策略繼承 Strategy，prepare() 算指標、check() 判斷進場、exit_plan() 出場
    │
    ├──► 回測層   signal_backtest.py（網站上的回測數字） research/（參數、出場、止損、進場、其他策略研究）
    │
@@ -52,7 +52,7 @@
 ```
 
 資料規則：**回測以幣安歷史為主、派網為輔**（派網 K 線只到 2023 年，幣安 2020 年起，涵蓋 2022 熊市）；
-美股、商品幣安沒有，只能用派網。名單是「派網有合約的 CoinMarketCap 前 100 名」（`grid_trading/universe.py`），
+美股、商品幣安沒有，只能用派網。名單是「派網有合約的 CoinMarketCap 前 100 名」（`denny_quant/universe.py`），
 所以回測有倖存者偏差，實際會比回測差一點。
 
 ## 3. 策略生命週期
@@ -157,10 +157,10 @@
 
 | 路徑 | 用途 |
 |---|---|
-| `grid_trading/pionex.py` | 派網公開 API：合約清單、下單限制、行情、K 線 |
-| `grid_trading/binance_history.py`、`binance_live.py`、`binance_metrics.py` | 幣安歷史 K 線、即時持倉量、歷史持倉量／多空比 |
-| `grid_trading/universe.py`、`markets.py` | 加密貨幣名單、加密/美股/商品分類 |
-| `grid_trading/signals/` | 策略（vegas_trend、smc_sweep、oi_build…）、追蹤 tracker、回測 evaluate、掃描 engine、帳本 ledger |
+| `denny_quant/pionex.py` | 派網公開 API：合約清單、下單限制、行情、K 線 |
+| `denny_quant/binance_history.py`、`binance_live.py`、`binance_metrics.py` | 幣安歷史 K 線、即時持倉量、歷史持倉量／多空比 |
+| `denny_quant/universe.py`、`markets.py` | 加密貨幣名單、加密/美股/商品分類 |
+| `denny_quant/signals/` | 策略（vegas_trend、smc_sweep、oi_build…）、追蹤 tracker、回測 evaluate、掃描 engine、帳本 ledger |
 | `signal_snapshot.py`、`signal_telegram.py` | GitHub Pages 每 15 分鐘跑的掃描和推播 |
 | `signal_server.py` | 在自己電腦上跑網站（`python signal_server.py`） |
 | `signal_backtest.py` | 網站上的回測數字（`stats/signal_stats.json`） |

@@ -1,11 +1,11 @@
 import pandas as pd
 import pytest
 
-from grid_trading.signals.strategy import LONG, SHORT, Signal
-from grid_trading.signals.tracker import track
-from grid_trading.trader.bot import Config, LiveBroker, Notifier, PaperBroker, Trader, bar_close
-from grid_trading.trader.risk import RiskRules, can_open, risk_multiplier
-from grid_trading.trader.sizing import Filters, fmt, parse_filters, plan_size, split
+from denny_quant.signals.strategy import LONG, SHORT, Signal
+from denny_quant.signals.tracker import track
+from denny_quant.trader.bot import Config, LiveBroker, Notifier, PaperBroker, Trader, bar_close
+from denny_quant.trader.risk import RiskRules, can_open, risk_multiplier
+from denny_quant.trader.sizing import Filters, fmt, parse_filters, plan_size, split
 
 T0 = pd.Timestamp("2026-10-19 08:00", tz="UTC")
 F = Filters(step=0.001, min_qty=0.001, max_qty=1e6, tick=0.01, min_notional=5.0)
@@ -128,7 +128,7 @@ class FakeExchange:
         q = float(quantity)
         opening = (side == "BUY") == (ps == "LONG")
         if not opening and self.pos.get((symbol, ps), 0.0) < q - 1e-9:
-            from grid_trading.trader.binance import BinanceError
+            from denny_quant.trader.binance import BinanceError
             raise BinanceError(400, -2022, "ReduceOnly Order is rejected.")
         self.pos[(symbol, ps)] = self.pos.get((symbol, ps), 0.0) + (q if opening else -q)
         oid = self._trade(ps, q, self.px)
@@ -137,13 +137,13 @@ class FakeExchange:
 
     def conditional_order(self, symbol, side, ps, kind, trigger, quantity=None, client_id=None):
         if kind == "STOP_MARKET" and self.fail_stop:
-            from grid_trading.trader.binance import BinanceError
+            from denny_quant.trader.binance import BinanceError
             raise BinanceError(400, -2021, "Order would immediately trigger.")
         if client_id in self.client_ids:
-            from grid_trading.trader.binance import BinanceError
+            from denny_quant.trader.binance import BinanceError
             raise BinanceError(400, -4116, "ClientOrderId is duplicated.")
         if quantity is not None and float(quantity) > self.pos.get((symbol, ps), 0.0) + 1e-9:
-            from grid_trading.trader.binance import BinanceError
+            from denny_quant.trader.binance import BinanceError
             raise BinanceError(400, -2022, "ReduceOnly Order is rejected.")
         self.client_ids.add(client_id)  # 通過檢查、真的下單後才算用掉這個 id
         oid = self.next_id
@@ -175,7 +175,7 @@ class FakeExchange:
     # 一般訂單（限價進場、限價止盈）
     def limit_order(self, symbol, side, ps, quantity, price, client_id, tif="GTX"):
         if getattr(self, "reject_post_only", False) and tif == "GTX":
-            from grid_trading.trader.binance import BinanceError
+            from denny_quant.trader.binance import BinanceError
             raise BinanceError(400, -5022, "Post Only order will be rejected")
         oid = self.next_order
         self.next_order += 1
@@ -431,7 +431,7 @@ def test_same_bar_different_symbols_get_unique_client_ids(tmp_path):
 
 
 def test_stop_triggering_waits_and_crossed_stop_closes_at_market(tmp_path):
-    from grid_trading.trader.binance import BinanceError
+    from denny_quant.trader.binance import BinanceError
     ex = FakeExchange(price=100.0, df=candles([(101, 99, 100)] * 3))
     tr, sink = make_trader(tmp_path, LiveBroker(ex, ex, Config()), ex)
     tr.try_open(make_signal())
@@ -491,7 +491,7 @@ def test_missing_stop_on_flat_position_is_booked_not_raised(tmp_path):
 def test_client_tag_is_ascii_and_unique_for_non_ascii_symbols():
     import dataclasses
     import re
-    from grid_trading.trader.bot import client_tag
+    from denny_quant.trader.bot import client_tag
     a = make_signal(side=LONG)
     tags = {client_tag(dataclasses.replace(a, symbol=sym))
             for sym in ("APTUSDT", "1000PEPEUSDT", "币安人生USDT", "我踏马来了USDT", "SOMEVERYLONGSYMBOLNAMEUSDT")}
@@ -525,14 +525,14 @@ def test_live_open_with_non_ascii_symbol_uses_legal_client_ids(tmp_path):
 
 
 def test_binance_client_clean_id():
-    from grid_trading.trader.binance import clean_id
+    from denny_quant.trader.binance import clean_id
     assert clean_id("v2H1L币安人生s1") == "v2H1L____s1"
     assert all(c.isascii() for c in clean_id("币安人生"))
     assert len(clean_id("a" * 50)) == 36 and clean_id(None) is None
 
 
 def _client_with(status, retry_after, monkeypatch):
-    from grid_trading.trader import binance as bmod
+    from denny_quant.trader import binance as bmod
 
     class Resp:
         headers = {"Retry-After": retry_after}
@@ -673,7 +673,7 @@ class _Script:
 
 
 def _scripted(steps, monkeypatch):
-    from grid_trading.trader import binance as bmod
+    from denny_quant.trader import binance as bmod
     monkeypatch.setattr(bmod.time, "sleep", lambda s: None)
     sess = _Script(steps)
     return bmod, bmod.BinanceFutures(key="k", secret="s", session=sess), sess
@@ -736,8 +736,8 @@ def test_order_post_429_is_still_retried(monkeypatch):
 
 
 def test_entry_with_unknown_result_is_reported_and_hourly_audit_flags_once(tmp_path):
-    from grid_trading.trader.binance import OrderUnknown
-    from grid_trading.trader.bot import client_tag
+    from denny_quant.trader.binance import OrderUnknown
+    from denny_quant.trader.bot import client_tag
     ex = FakeExchange()
     real = ex.market_order
 
@@ -814,7 +814,7 @@ def test_oversized_exit_on_shared_position_is_taken_from_sibling(tmp_path, tp_fi
 
 def test_close_with_unknown_result_is_looked_up_before_resending(tmp_path):
     """超時平倉的市價單結果不明：下一輪先查單，不能再送一次（會平到同幣同向的 4H）。"""
-    from grid_trading.trader.binance import OrderUnknown
+    from denny_quant.trader.binance import OrderUnknown
     ex = FakeExchange(df=candles([(101, 99, 100)] * 3))
     tr, sink = make_trader(tmp_path, LiveBroker(ex, ex, Config()), ex)
     tr.try_open(make_signal(interval="2H"))
@@ -879,7 +879,7 @@ def test_ledger_falls_back_to_estimate(tmp_path):
 
 # ---------- 槓桿 ----------
 def test_leverage_refused_with_open_position_keeps_entry_and_warns(tmp_path):
-    from grid_trading.trader.binance import BinanceError
+    from denny_quant.trader.binance import BinanceError
     ex = FakeExchange()
     calls = []
 
@@ -972,9 +972,9 @@ import json
 import time
 from pathlib import Path
 
-from grid_trading.trader import bot as botmod
-from grid_trading.trader.binance import BinanceError
-from grid_trading.trader.bot import StateCorrupt, Store
+from denny_quant.trader import bot as botmod
+from denny_quant.trader.binance import BinanceError
+from denny_quant.trader.bot import StateCorrupt, Store
 
 NOW = T0 + pd.Timedelta(minutes=30)
 CLK = 1_800_000_000.0   # 假時鐘的起點（Unix 秒）
@@ -1386,7 +1386,7 @@ def make_maker(tmp_path, ex, **kw):
 
 
 def test_daily_turnover_uses_last_30_days_of_closed_bars():
-    from grid_trading.trader.bot import daily_turnover
+    from denny_quant.trader.bot import daily_turnover
     df = candles([(101, 99, 100)] * 400)          # 2H：30 天 = 360 根
     df["volume"] = 10.0
     assert daily_turnover(df, "2H") == pytest.approx(360 * 10 * 100 / 30)
@@ -1449,7 +1449,7 @@ def test_limit_entry_timeout_cancels_and_buys_rest_at_market(tmp_path):
 
 
 def test_limit_entry_never_filled_and_rest_rejected_is_dropped(tmp_path):
-    from grid_trading.trader.binance import BinanceError
+    from denny_quant.trader.binance import BinanceError
     ex = FakeExchange(price=102.0)
     tr, sink, _ = make_maker(tmp_path, ex)
     tr.try_open(make_signal())
@@ -1511,7 +1511,7 @@ def test_restart_with_pending_limit_entry_does_not_place_stop(tmp_path):
 
 
 def test_partial_limit_entry_does_not_wait_long_without_stop(tmp_path, monkeypatch):
-    import grid_trading.trader.bot as bot
+    import denny_quant.trader.bot as bot
     clock = [1000.0]
     monkeypatch.setattr(bot.time, "time", lambda: clock[0])
     ex = FakeExchange(price=100.5, df=candles([(101, 99, 100)] * 3))
@@ -1648,7 +1648,7 @@ def test_check_survives_sapi_failure_and_skips_it_on_testnet():
 
 def test_check_returns_1_with_ip_hint_on_invalid_key():
     import binance_trader as bt
-    from grid_trading.trader.binance import BinanceError
+    from denny_quant.trader.binance import BinanceError
     out = []
     rc = bt.preflight(_CheckClient(fail=BinanceError(401, -2015, "Invalid API-key, IP, or permissions")),
                       "live", 0.0025, None, out=out.append)
@@ -1667,8 +1667,8 @@ def test_check_flag_paper_exits_0_and_missing_keys_exit_1(monkeypatch, capsys):
 # ---------- 日線吞沒 engulf_1d（2026-11-23 起）----------
 import json  # noqa: E402
 
-import grid_trading.trader.bot as botmod  # noqa: E402
-from grid_trading.trader.bot import client_tag, pos_id, slot_key  # noqa: E402
+import denny_quant.trader.bot as botmod  # noqa: E402
+from denny_quant.trader.bot import client_tag, pos_id, slot_key  # noqa: E402
 
 E_T = pd.Timestamp("2026-11-20", tz="UTC")   # 吞沒 K 的收盤時間（= 訊號時間）
 DAY_MS = 86_400_000
@@ -1971,6 +1971,9 @@ def test_vegas_short_skipped_when_funding_negative(tmp_path):
     tr.try_open(make_signal(side=SHORT))
     assert not tr.store.positions
     assert "不做" in sink[-1] and "資金費率" in sink[-1] and "-0.0200%" in sink[-1]
+    sk = tr.store.skipped      # 網站靠這個標「資金費率過濾・實盤不做」，要存進狀態檔
+    assert len(sk) == 1 and next(iter(sk.values()))["kind"] == "funding"
+    assert Store(tmp_path / "testnet.json").skipped == sk
     tr.try_open(make_signal(side=LONG, t=T0 + pd.Timedelta(hours=2)))      # 多單不受影響
     assert len(tr.store.positions) == 1
     ex.funding = 0.0001

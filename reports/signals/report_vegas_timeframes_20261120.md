@@ -14,7 +14,7 @@
 - 規則和實盤完全一樣（2026-11-20）：止損 1.5 ATR = 1R；TP 1/3/5R 各平 1/4，TP1 後保本、TP2 後移到 TP1，最後 1/4 追蹤 3 ATR；
   **沒有 240 根持倉上限**（PR #73）；RSI 54-70 / 30-46；ADX ≥ 24 不做只用在 2H（其他週期沒驗證過這條，不套）。同週期同合約同時一張。
 - 幣池：每月「上個月成交額前 100 名」的幣安 USDT 永續（含後來下市的，共 606 個合約），2020-01 到 2026-10。
-- 成本：每邊手續費 0.05% + 依日均成交額分級的滑價 + 實際資金費率（`grid_trading/costs.py`）。
+- 成本：每邊手續費 0.05% + 依日均成交額分級的滑價 + 實際資金費率（`denny_quant/costs.py`）。
 - K 線：15m、1H、2H、4H、12H、1D 用幣安原生；幣安的 3d、1w 月檔只到 2024-01，所以 2D、3D、1W 都由日線合成（1W 從週一開盤）。
   12H 以上在合約上市前接現貨 K 線，**只用來讓 EMA169 暖機**，進場一律在合約期間、幣池裡。
 - 判斷：每筆平均 R（扣成本）、同日同方向群集標準誤、四種分群取最小的嚴格 t、每日同方向最多 3 筆、月區塊 bootstrap、
@@ -80,7 +80,7 @@
 ## 檔案與重跑
 
 - 程式：`research/vegas_timeframes.py`（下載、回測）、`research/vegas_timeframes_report.py`（統計）。
-- `python -m grid_trading.pit_universe` → `python -m research.vegas_timeframes fetch` → `run` → `report`
+- `python -m denny_quant.pit_universe` → `python -m research.vegas_timeframes fetch` → `run` → `report`
   （下載約 1.2 GB，4 核心回測約 50 分鐘，15m 佔大半）。
 - 輸出：`vegas_timeframes_summary_20261120.csv`、`vegas_timeframes_yearly_20261120.csv`、`vegas_timeframes_combo_20261120.csv`、`vegas_timeframes_gate_20261120.json`。
 - 實驗帳本加了一列（configs=7）。

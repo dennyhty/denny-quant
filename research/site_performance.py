@@ -28,7 +28,7 @@ BOOKS = ("4H+2H", "4H", "2H")
 
 
 def _funding_path(coin: str):
-    from grid_trading.costs import FUNDING_CACHE_DIR
+    from denny_quant.costs import FUNDING_CACHE_DIR
     for sym in (f"{coin}USDT", f"1000{coin}USDT", f"1000000{coin}USDT", f"1M{coin}USDT"):
         p = FUNDING_CACHE_DIR / f"{sym}.csv.gz"
         if p.exists():
@@ -38,7 +38,7 @@ def _funding_path(coin: str):
 
 def neg_funding_short(tr: pd.DataFrame) -> np.ndarray:
     """空單進場時（time）最近一次已結算的資金費率 < 0（和實盤一樣只看正負號）。沒有資料的記 False（照做）。"""
-    from grid_trading.costs import _load_funding
+    from denny_quant.costs import _load_funding
     out = np.zeros(len(tr), dtype=bool)
     sh = tr["side"].to_numpy() < 0
     for coin, idx in tr[sh].groupby("coin").indices.items():
@@ -80,9 +80,9 @@ def books(source: str, skip_neg_funding_short: bool = True, market_max: float = 
 
 def btc_daily(days: pd.DatetimeIndex) -> pd.Series:
     try:
-        from grid_trading.binance_history import load_extended as get
+        from denny_quant.binance_history import load_extended as get
     except ImportError:  # 舊版沒有現貨補長
-        from grid_trading.binance_history import load as get
+        from denny_quant.binance_history import load as get
     c = get("BTC", "4h")
     if c.empty:
         return pd.Series(np.nan, index=days)

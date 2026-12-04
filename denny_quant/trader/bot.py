@@ -198,6 +198,8 @@ class Store:
         self.processed: dict[str, int] = data.get("processed", {})
         self.setup: list[str] = data.get("setup", [])
         self.leverage: dict[str, int] = data.get("leverage", {})
+        # 資金費率過濾掉的單（id -> {kind, text, time}）：網站拿去在訊號上標「資金費率過濾・實盤不做」，只留最近 300 筆
+        self.skipped: dict[str, dict] = data.get("skipped", {})
 
     def backups(self) -> list[Path]:
         """備份檔，新的在前（檔名帶日期，字串排序就是時間順序）。"""
@@ -221,7 +223,7 @@ class Store:
     def save(self) -> None:
         text = json.dumps({"positions": self.positions, "ledger": self.ledger,
                            "processed": self.processed, "setup": self.setup,
-                           "leverage": self.leverage}, ensure_ascii=False, indent=1)
+                           "leverage": self.leverage, "skipped": self.skipped}, ensure_ascii=False, indent=1)
         if text == self._last:  # 每分鐘每張單都存一次，沒變就不必重寫
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -526,6 +528,12 @@ class Trader:
                 return None, 0
         return self._breadth[1], self._breadth[2]
 
+    def _mark_funding_skip(self, sig: Signal, text: str) -> None:
+        self.store.skipped[pos_id(sig)] = {"kind": "funding", "text": text, "time": int(time.time() * 1000)}
+        for k in list(self.store.skipped)[:-300]:
+            del self.store.skipped[k]
+        self.store.save()
+
     def try_open(self, sig: Signal) -> None:
         head = f"{_pair(sig.symbol)} {_slot(sig.strategy, sig.interval)} {_side_text(sig.side)}訊號 @ {sig.price:.6g}"
         reason = self.blocked(sig)
@@ -541,11 +549,13 @@ class Trader:
                 rate = None
             if rate is not None and rate < 0:
                 reason = f"資金費率 {rate * 100:.4f}% 為負（空單擁擠）"
+                self._mark_funding_skip(sig, reason)
         if not reason and self.cfg.market_neg_funding_max > 0 and sig.strategy == VEGAS and sig.side != LONG:
             share, n = self.market_neg_funding()
             if share is not None and share >= self.cfg.market_neg_funding_max:
                 reason = (f"全市場 {share:.0%} 的幣資金費率為負（{n} 個幣，門檻 {self.cfg.market_neg_funding_max:.0%}），"
                           f"空單普遍擁擠")
+                self._mark_funding_skip(sig, reason)
         if not reason and self.paused():
             reason = f"已暫停開新倉（pause 或 pause-{self.cfg.mode} 檔存在）"
         if not reason and not can_open(len(self.store.positions), self.cfg.rules):

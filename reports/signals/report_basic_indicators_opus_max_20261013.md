@@ -406,7 +406,7 @@
 
 ## 14. 檔案和程式
 
-- 程式：`classic_indicator_study.py`（研究流程）、`grid_trading/classic_indicators.py`（指標）、`tests/test_classic_indicators.py`（不偷看未來、和網站出場逐筆一致、每天張數上限等測試），已經合併進程式庫，網站和推播都沒有用到。
+- 程式：`classic_indicator_study.py`（研究流程）、`denny_quant/classic_indicators.py`（指標）、`tests/test_classic_indicators.py`（不偷看未來、和網站出場逐筆一致、每天張數上限等測試），已經合併進程式庫，網站和推播都沒有用到。
 - 重跑順序：`--fetch` → `--fetch-funding` → `--run --tf 4H`、`--run --tf 2H`（再各跑一次加 `--slip 0.0005`、加 `--pionex`）→ `--analyze` → `--market` → `--mechanism` → `--robust` → `--pionex-check` → `--regime` → `--cap` → `--export /mnt/project-files/signals --prefix basic_indicators_opus_max_`。
 - 結果（都在 `/mnt/project-files/signals/`，檔名開頭 `basic_indicators_opus_max_`）：
   - `summary.csv`：每個規則 × 週期 × 出場的完整數字（勝率、每筆、每注、對隨機、夏普、滑價、派網、校正後 p…）

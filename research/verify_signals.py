@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from grid_trading.breakout import BreakoutConfig, add_indicators, signal_at
-from grid_trading.history import fetch_history
-from grid_trading.signal_log import SIGNALS
+from denny_quant.breakout import BreakoutConfig, add_indicators, signal_at
+from denny_quant.history import fetch_history
+from denny_quant.signal_log import SIGNALS
 
 TPE = "Asia/Taipei"
 

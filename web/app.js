@@ -174,6 +174,7 @@ async function refresh() {
   if (!btSummary["4H+2H"]) {
     try { btSummary = await api(`perf/summary.json?v=${APP_VERSION || ""}`); } catch { /* 本機模式沒有這個檔 */ }
   }
+  if (STATIC) await loadFundingSkips();
   handleNotifications();
   renderList();
   if (current) {
@@ -260,6 +261,22 @@ function advChip(s) {
   return `<span class="chip warn-chip" title="近 30 天日均成交額 ${Math.round(adv / 1e4).toLocaleString()} 萬 U，低於 3,000 萬，實盤不做">成交額不足・實盤不做</span>`;
 }
 
+/** 資金費率過濾：交易程式把被濾掉的單記在 trader.json 的 skipped，網站依訊號 id 對上，標在訊號旁。 */
+let fundingSkips = {};
+function skipKey(s) { return `${s.symbol.replace("_USDT_PERP", "USDT")}|${s.interval}|${s.side}|${Math.round(s.time / 1000)}`; }
+function fundingChip(s) {
+  const k = fundingSkips[skipKey(s)];
+  if (!k || s.strategy !== "vegas_trend") return "";
+  return `<span class="chip warn-chip" title="${esc(k.text)}。維加斯空單規則：該幣最近一次資金費率為負，或幣池 30% 以上的幣資金費率為負，實盤不做（2026-12-01 起）">資金費率過濾・實盤不做</span>`;
+}
+async function loadFundingSkips() {
+  try {
+    const t = await api(`data/trader.json?t=${Date.now()}`);
+    fundingSkips = {};
+    for (const bk of ["testnet", "live"]) for (const [k, v] of Object.entries(((t.books || {})[bk] || {}).skipped || {})) fundingSkips[k] = v;
+  } catch { /* 本機模式或還沒有資料 */ }
+}
+
 /** 盈虧數字旁的說明：持倉中是未實現，結束是已實現，限價單還沒成交（或取消）沒有倉位。 */
 function pnlLabel(s) {
   const st = s.track.status;
@@ -275,7 +292,7 @@ function cardHtml(s) {
   return `<div class="panel card" data-id="${esc(s.id)}">
     <div class="row1"><span class="side ${s.side}">${s.side === "LONG" ? "做多" : "做空"}</span>
       <span class="pair">${coinHtml(s)}</span>
-      <span class="chip">${s.label}</span>${advChip(s)}
+      <span class="chip">${s.label}</span>${advChip(s)}${fundingChip(s)}
       <span class="status ${st.cls}">${st.text}</span></div>
     <div class="meta">${esc(title)} · ${ago(s.time)} · ${s.exit && s.exit.limit ? "掛單價" : "訊號價"} ${fp(s.price)}</div>
     ${s.exit && s.exit.limit ? `<div class="meta">掛單在吞沒 K 實體一半，${s.exit.fill_bars || 3} 天內沒成交就取消</div>` : ""}
@@ -326,7 +343,7 @@ function renderDetailHead() {
   const i = s.info || {};
   const a = btFor(s.interval);
   $("detail-head").innerHTML = `<div class="dh">
-    <div class="row1"><span class="pair">${pair(s.symbol)}</span><span class="chip">${s.label}</span>${advChip(s)}
+    <div class="row1"><span class="pair">${pair(s.symbol)}</span><span class="chip">${s.label}</span>${advChip(s)}${fundingChip(s)}
       <span class="dir ${s.side === "LONG" ? "up" : "down"}">${s.side}</span></div>
     <div class="muted">訊號時間 ${fmtTime(s.time)}（${s.label} K 線收盤確認）· UTC+8</div>
     <div class="prices"><div><span class="muted">${s.exit && s.exit.limit ? "掛單價" : "訊號價格"}</span><b class="num">${fp(s.price)}</b></div>
@@ -450,7 +467,7 @@ function layoutPanes() {
   }
 }
 
-/** Wilder RSI(14)，和後端 grid_trading/indicators.py 同算法。 */
+/** Wilder RSI(14)，和後端 denny_quant/indicators.py 同算法。 */
 function calcRsi(closes, n = 14) {
   const out = new Array(closes.length).fill(null);
   let g = 0, l = 0;

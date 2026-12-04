@@ -3,7 +3,7 @@
 日期：2026-10-12　資料：幣安 USDT 永續 1H 月檔（2020-01 ~ 2026-09，派網上市的市值前 100 名中 83 檔）
 成本：手續費每邊 0.05%；另列「含滑價」（再加每邊 0.05%）。風險：每筆 0.25%。
 選參數：2020-2023 選、2024-2026 驗證；另做反向（2024-26 選、2020-23 驗證）。
-程式：`alt_strategies.py`、`alt_momentum.py`、`alt_report.py`、`alt_extra.py`、`grid_trading/altsim.py`
+程式：`alt_strategies.py`、`alt_momentum.py`、`alt_report.py`、`alt_extra.py`、`denny_quant/altsim.py`
 各設定的明細：`alt_{meanrev_4h,meanrev_2h,vwap_4h,momentum_1d}_configs.csv`（同資料夾）
 
 ## 結論

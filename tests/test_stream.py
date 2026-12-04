@@ -6,10 +6,10 @@ import sys
 import pandas as pd
 import pytest
 
-from grid_trading.trader import stream as smod
-from grid_trading.trader.binance import BinanceError, BinanceFutures
-from grid_trading.trader.bot import Config, LiveBroker, Notifier, PaperBroker, Trader
-from grid_trading.trader.stream import UserStream, url_templates
+from denny_quant.trader import stream as smod
+from denny_quant.trader.binance import BinanceError, BinanceFutures
+from denny_quant.trader.bot import Config, LiveBroker, Notifier, PaperBroker, Trader
+from denny_quant.trader.stream import UserStream, url_templates
 
 KEY = "SECRETLISTENKEY0123456789abcdef"
 ORDER = json.dumps({"e": "ORDER_TRADE_UPDATE", "o": {"s": "XUSDT"}})
@@ -367,7 +367,7 @@ def test_idle_switches_to_short_poll_when_stream_drops(tmp_path):
 
 
 def tr_check():
-    from grid_trading.trader.bot import HEALTH_CHECK
+    from denny_quant.trader.bot import HEALTH_CHECK
     return HEALTH_CHECK
 
 

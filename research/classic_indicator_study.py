@@ -49,17 +49,17 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from grid_trading.data_cache import data_dir
+from denny_quant.data_cache import data_dir
 import requests
 from numba import njit
 
-from grid_trading import classic_indicators as ci
-from grid_trading import indicators as ind
-from grid_trading.binance_history import FILES, LISTING, binance_symbols, load
-from grid_trading.history import resample
-from grid_trading.signals.strategy import LONG
-from grid_trading.signals.vegas_trend import VegasTrend
-from grid_trading.universe import TOP100
+from denny_quant import classic_indicators as ci
+from denny_quant import indicators as ind
+from denny_quant.binance_history import FILES, LISTING, binance_symbols, load
+from denny_quant.history import resample
+from denny_quant.signals.strategy import LONG
+from denny_quant.signals.vegas_trend import VegasTrend
+from denny_quant.universe import TOP100
 
 OUT = Path("output/classic")
 FUNDING_DIR = data_dir("binance", "funding")
@@ -84,7 +84,7 @@ EXITS = ["live"] + [f"tp{k:g}" for k in FIXED_TPS]
 def load_frame(coin: str, tf: str, source: str = "binance") -> pd.DataFrame:
     """幣安月檔（主）或派網 K 線（輔，4H 約 2023 年起、1H 約 14 個月）。2H 都由 1H 合成。"""
     if source == "pionex":
-        from grid_trading.history import fetch_history
+        from denny_quant.history import fetch_history
         sym = f"{coin}_USDT_PERP"
         try:
             if tf == "4H":
@@ -1871,7 +1871,7 @@ def pionex_check(out: Path) -> None:
 
 def fetch_klines() -> None:
     """幣安 4h（4H 用）和 1h（合成 2H 用）月檔 K 線，已經下載過的幣直接讀快取。"""
-    from grid_trading.binance_history import fetch_binance
+    from denny_quant.binance_history import fetch_binance
 
     def job(args):
         coin, iv = args

@@ -27,11 +27,11 @@ import sys
 import time
 from pathlib import Path
 
-from grid_trading.trader.binance import MAINNET, TESTNET, BinanceError, BinanceFutures
-from grid_trading.trader.bot import LABEL, Config, LiveBroker, Notifier, PaperBroker, Trader
-from grid_trading.trader.risk import RiskRules
-from grid_trading.trader.sizing import parse_filters
-from grid_trading.trader.stream import UserStream, url_templates
+from denny_quant.trader.binance import MAINNET, TESTNET, BinanceError, BinanceFutures
+from denny_quant.trader.bot import LABEL, Config, LiveBroker, Notifier, PaperBroker, Trader
+from denny_quant.trader.risk import RiskRules
+from denny_quant.trader.sizing import parse_filters
+from denny_quant.trader.stream import UserStream, url_templates
 
 
 SPOT = "https://api.binance.com"  # 查 API 金鑰權限（/sapi）走現貨主機，不是合約主機
@@ -124,7 +124,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--market-neg-funding-max", type=float, default=0.30,
                     help="幣池裡資金費率為負的幣占比 >= 這個數字時，維加斯空單都不做（預設 0.30，2026-12-01 起；0 = 不設）")
     ap.add_argument("--fixed-coins", action="store_true",
-                    help="用 grid_trading/universe.py 的固定名單，不每月從 CoinMarketCap 更新市值前 100 名")
+                    help="用 denny_quant/universe.py 的固定名單，不每月從 CoinMarketCap 更新市值前 100 名")
     ap.add_argument("--entry-wait", type=float, default=600.0,
                     help="限價進場最多等幾秒，沒成交完的部分改市價（預設 600）")
     ap.add_argument("--taker", action="store_true", help="進場和止盈都用市價（舊做法），不掛限價單")

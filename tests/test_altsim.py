@@ -2,9 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from grid_trading.altsim import Bars, sim
-from grid_trading.signals import LONG, SHORT, Signal
-from grid_trading.signals.tracker import track
+from denny_quant.altsim import Bars, sim
+from denny_quant.signals import LONG, SHORT, Signal
+from denny_quant.signals.tracker import track
 
 
 def make_bars(seed: int, n: int = 400) -> Bars:

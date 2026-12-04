@@ -19,7 +19,7 @@
 
 幣池：實盤現況＝每月 CoinMarketCap 市值前 100（扣穩定幣）∩ 近 30 天日均成交額 >= 3,000 萬 U，幣安 USDT 永續（含下架）。
 出場同實盤：止損 1.5 ATR、TP 1/3/5R 各 1/4、TP1 後保本、TP2 後移到 TP1、最後 1/4 追蹤 3 ATR，沒有持倉時間上限。
-成本：手續費每邊 0.05%、依成交額分級的滑價、資金費率（grid_trading/costs.py）。2020-01 起，樣本外 2024-01 起。
+成本：手續費每邊 0.05%、依成交額分級的滑價、資金費率（denny_quant/costs.py）。2020-01 起，樣本外 2024-01 起。
 帳本：同週期同幣同時只一張（被過濾掉的單不佔位子），2H、4H 合併。
 
 判斷（事先定好）：一個條件算「有共振」要同時做到
@@ -45,11 +45,11 @@ import pandas as pd
 import requests
 
 import research.entry_research as er
-from grid_trading import indicators as ind
-from grid_trading.costs import apply_costs
-from grid_trading.pit_universe import coin_of, fetch_symbol, list_um_symbols
-from grid_trading.signals.strategy import LONG
-from grid_trading.signals.vegas_trend import VegasTrend
+from denny_quant import indicators as ind
+from denny_quant.costs import apply_costs
+from denny_quant.pit_universe import coin_of, fetch_symbol, list_um_symbols
+from denny_quant.signals.strategy import LONG
+from denny_quant.signals.vegas_trend import VegasTrend
 from research.basic_indicators_research import divergence
 from research.pit_backtest import KLINE, PLAN
 from research.universe_buckets import attach_rank, base_coin, cmc_ranks

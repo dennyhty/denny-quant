@@ -14,10 +14,10 @@ from pathlib import Path
 
 import pandas as pd
 
-import grid_trading.signals.vegas_breakout as vb
-from grid_trading import signals
-from grid_trading.signals.evaluate import split_summary, trades_for
-from grid_trading.universe import RWA, RWA_COMMODITIES, perp_symbols
+import denny_quant.signals.vegas_breakout as vb
+from denny_quant import signals
+from denny_quant.signals.evaluate import split_summary, trades_for
+from denny_quant.universe import RWA, RWA_COMMODITIES, perp_symbols
 
 VARIANTS = {
     "維加斯趨勢(原版)": ("vegas_trend", {}),

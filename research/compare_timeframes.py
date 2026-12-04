@@ -3,12 +3,12 @@
 加密貨幣預設用幣安的資料（時間長，從 2020-01 起），派網的資料當輔助；RWA 只有派網有。
 
 同一批幣、同一套出場規則（tracker：TP1/2/3 各平 1/3、TP1 後保本），比較週線到 1 小時線的表現。
-只讀 data/ 裡已下載的 K 線快取（先用 grid_trading.history.fetch_history 抓 60M、4H、1D）。
+只讀 data/ 裡已下載的 K 線快取（先用 denny_quant.history.fetch_history 抓 60M、4H、1D）。
 
 派網只提供到日線，而且最早只到 2023-01；1 小時線只能往回查約 14 個月。所以：
 - 1H、4H、1D 用派網原生 K 線；2H 由 1H 合成；2D、3D、週線（週一開盤）由日線合成。
 - 2H 和 1H 一樣只有約 14 個月。另外算一欄「共同期間」（COMMON_START 之後），各週期在同一段時間比較。
-- --source binance 改用幣安 USDT 永續的月檔 K 線（grid_trading/binance_history.py，2020-01 起），
+- --source binance 改用幣安 USDT 永續的月檔 K 線（denny_quant/binance_history.py，2020-01 起），
   只有加密貨幣。1H、1D 是原生，2H、4H 由 1H 合成，2D、3D、週線由日線合成。
 - 結合策略的大週期 = 進場週期 × 4（1H 看 4H、日線看 4 日線）。停損距離的上下限照週期放寬：
   1H 是 3%~12%，其他週期乘上 √(週期小時數)，上限分別封頂在 10% 和 40%。
@@ -25,11 +25,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from grid_trading import signals
-from grid_trading.binance_history import load as binance_load
-from grid_trading.history import resample
-from grid_trading.signals.evaluate import split_summary, trades_for
-from grid_trading.universe import RWA, RWA_COMMODITIES, perp_symbols
+from denny_quant import signals
+from denny_quant.binance_history import load as binance_load
+from denny_quant.history import resample
+from denny_quant.signals.evaluate import split_summary, trades_for
+from denny_quant.universe import RWA, RWA_COMMODITIES, perp_symbols
 
 # 週期 → (快取的 K 線週期, 合成規則, 小時數)。派網的週期寫成 60M/4H/1D，幣安寫成 1h/1d。
 TIMEFRAMES = {

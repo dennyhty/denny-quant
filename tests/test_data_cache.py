@@ -1,7 +1,7 @@
 import pandas as pd
 
-from grid_trading import binance_history as bh
-from grid_trading import data_cache as dc
+from denny_quant import binance_history as bh
+from denny_quant import data_cache as dc
 
 
 def _bars(start: str, n: int) -> pd.DataFrame:

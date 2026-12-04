@@ -2,11 +2,11 @@
 
 給 research/candidates_daily_trend.py、candidates_squeeze.py、candidates_xsec.py 和 candidates_run.py 用。
 
-- 日線：用已快取的幣安合約 4h K 線（grid_trading.pit_universe.fetch_symbol）在 UTC 00:00 重取樣成 1D，
+- 日線：用已快取的幣安合約 4h K 線（denny_quant.pit_universe.fetch_symbol）在 UTC 00:00 重取樣成 1D，
   不另外下載；最後一天不滿 6 根 4h 的丟掉。結果快取在 data/candidates/daily.pkl（data/ 不進 git）。
-- 幣池：grid_trading.pit_universe.membership（上個月成交額前 100 名），以「進場時間所在月份」判斷。
+- 幣池：denny_quant.pit_universe.membership（上個月成交額前 100 名），以「進場時間所在月份」判斷。
 - 出場：重用 research.stop_research.sim_many（numba，和實盤 tracker 同一套），手續費每邊 0.05%，
-  滑價和資金費率之後由 grid_trading.costs.apply_costs 統一加（slip 參數固定 0，避免重複扣）。
+  滑價和資金費率之後由 denny_quant.costs.apply_costs 統一加（slip 參數固定 0，避免重複扣）。
 - 同一個幣同時只一張（不分多空），新訊號的 K 棒必須在前一張出場那根之後或同一根（i >= j），
   比共用的 busy_filter 嚴格一根（那個邊界問題見 report_honest_backtest_20261020.md）。
 """
@@ -21,8 +21,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from grid_trading.costs import apply_costs
-from grid_trading.pit_universe import coin_of, fetch_symbol, membership
+from denny_quant.costs import apply_costs
+from denny_quant.pit_universe import coin_of, fetch_symbol, membership
 
 FEE = 0.0005
 RISK = 0.0025
@@ -78,7 +78,7 @@ def load_daily(symbols: list[str] | None = None, refresh: bool = False) -> dict[
 
 
 def wilder_atr(high, low, close, n: int = 20) -> np.ndarray:
-    """Wilder ATR（和 grid_trading.indicators.atr 同算法）。"""
+    """Wilder ATR（和 denny_quant.indicators.atr 同算法）。"""
     h, l, c = (pd.Series(np.asarray(x, float)) for x in (high, low, close))
     prev = c.shift(1)
     tr = pd.concat([h - l, (h - prev).abs(), (l - prev).abs()], axis=1).max(axis=1)

@@ -23,11 +23,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import pandas as pd
-from grid_trading.data_cache import data_dir
+from denny_quant.data_cache import data_dir
 import requests
 from requests.adapters import HTTPAdapter
 
-from grid_trading.binance_history import COLUMNS, FILES, LISTING, _months, _read_zip, clean
+from denny_quant.binance_history import COLUMNS, FILES, LISTING, _months, _read_zip, clean
 
 UM_KLINES = "data/futures/um/monthly/klines/"
 CACHE_DIR = data_dir("binance")
@@ -297,8 +297,8 @@ def fetch_symbol(symbol: str, interval: str, refresh: bool = False) -> pd.DataFr
 
 
 def main() -> None:
-    from grid_trading.binance_history import binance_symbols
-    from grid_trading.universe import TOP100
+    from denny_quant.binance_history import binance_symbols
+    from denny_quant.universe import TOP100
 
     t0 = time.time()
     table = monthly_volume()

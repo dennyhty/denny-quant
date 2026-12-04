@@ -25,15 +25,15 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from grid_trading.data_cache import data_dir
+from denny_quant.data_cache import data_dir
 import requests
 
 import research.entry_research as er
 from research.exit_unify import account, dedupe, per_interval
 from research.stop_research import LIVE_ATR, MAX_BARS, MIN_STOP_PCT, load_frame, sim_many
-from grid_trading.signals.strategy import LONG
-from grid_trading.signals.vegas_trend import VegasTrend
-from grid_trading.universe import RWA_COMMODITIES, RWA_STOCKS
+from denny_quant.signals.strategy import LONG
+from denny_quant.signals.vegas_trend import VegasTrend
+from denny_quant.universe import RWA_COMMODITIES, RWA_STOCKS
 
 CACHE = data_dir("yahoo")
 UA = {"User-Agent": "Mozilla/5.0"}

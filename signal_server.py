@@ -14,10 +14,10 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from grid_trading import signals
-from grid_trading.binance_public import universe
-from grid_trading.universe import monthly_top
-from grid_trading.signals.engine import INTERVAL_MS, Engine
+from denny_quant import signals
+from denny_quant.binance_public import universe
+from denny_quant.universe import monthly_top
+from denny_quant.signals.engine import INTERVAL_MS, Engine
 
 WEB = Path(__file__).parent / "web"
 

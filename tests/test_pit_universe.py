@@ -1,6 +1,6 @@
 import pandas as pd
 
-from grid_trading.pit_universe import (
+from denny_quant.pit_universe import (
     coin_of, keep_symbol, membership, summarize_month, universe,
 )
 

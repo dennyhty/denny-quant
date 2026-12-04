@@ -131,8 +131,8 @@ TFS = ["2H", "4H", "12H", "1D", "2D", "3D", "1W", "1H", "15m"]  # 慢的（1H、
 
 def _tf_work(args):
     import research.vegas_timeframes as vt
-    from grid_trading.signals.strategy import LONG
-    from grid_trading.signals.vegas_trend import VegasTrend
+    from denny_quant.signals.strategy import LONG
+    from denny_quant.signals.vegas_trend import VegasTrend
 
     sym, tf, fee = args
     for k in range(6):
@@ -172,8 +172,8 @@ def _tf_run(workers: int, tfs: list[str]) -> None:
     from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
     import research.vegas_timeframes as vt
-    from grid_trading.costs import apply_costs
-    from grid_trading.pit_universe import membership
+    from denny_quant.costs import apply_costs
+    from denny_quant.pit_universe import membership
     from research.exit_unify import per_interval
     from research.vegas_params import _funding
 
@@ -251,8 +251,8 @@ def fam_vegas_divergence(workers: int, fresh: bool) -> None:
     from concurrent.futures import ProcessPoolExecutor
 
     import research.vegas_divergence as vd
-    from grid_trading.costs import apply_costs
-    from grid_trading.pit_universe import membership
+    from denny_quant.costs import apply_costs
+    from denny_quant.pit_universe import membership
     from research.pit_backtest import book
 
     def run():

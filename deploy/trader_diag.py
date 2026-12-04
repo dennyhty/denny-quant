@@ -1,6 +1,6 @@
 """唯讀檢查：某個幣在程式狀態檔和幣安上的倉位、掛單對不對得上。不下單、不改狀態，輸出沒有金鑰。
 
-  cd ~/grid-trading && set -a && . /home/trader/trader.env && set +a && \
+  cd ~/denny-quant && set -a && . /home/trader/trader.env && set +a && \
     .venv/bin/python deploy/trader_diag.py APTUSDT            # 測試網（預設）
     .venv/bin/python deploy/trader_diag.py APTUSDT --mode live
 """
@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from grid_trading.trader.binance import MAINNET, TESTNET, BinanceFutures  # noqa: E402
+from denny_quant.trader.binance import MAINNET, TESTNET, BinanceFutures  # noqa: E402
 
 
 def main() -> int:

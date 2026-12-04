@@ -86,7 +86,7 @@ def fetch_binance(coin: str, interval: str = "1h", refresh: bool = False, flow: 
     """回傳幣安合約的完整月檔 K 線（interval 用幣安的寫法：1h、4h、1d…），time 為 UTC。
 
     flow=True 時多留成交額、筆數和主動買入量（FLOW_COLUMNS），另存在 {幣}_{週期}_flow.csv.gz。
-    快取在共用資料夾（見 grid_trading/data_cache.py）；已有的檔案只補新的月份（增量更新），
+    快取在共用資料夾（見 denny_quant/data_cache.py）；已有的檔案只補新的月份（增量更新），
     上個月的月檔都在就完全不連網。refresh=True 才會整個重抓。
     """
     name = f"{interval}_flow" if flow else interval
@@ -159,7 +159,7 @@ SPOT_CACHE_DIR = data_dir("binance_spot")
 
 def fetch_spot_before(coin: str, interval: str, before_ms: int) -> pd.DataFrame:
     """幣安現貨 K 線，只抓合約第一根 K 線那個月以前的月檔（time 毫秒）。"""
-    from grid_trading.spot_history import _keys, _read_zip as _read_spot
+    from denny_quant.spot_history import _keys, _read_zip as _read_spot
 
     path = SPOT_CACHE_DIR / f"{coin}_{interval}_pre.csv.gz"
     if path.exists():
