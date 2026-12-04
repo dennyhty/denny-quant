@@ -1971,6 +1971,9 @@ def test_vegas_short_skipped_when_funding_negative(tmp_path):
     tr.try_open(make_signal(side=SHORT))
     assert not tr.store.positions
     assert "不做" in sink[-1] and "資金費率" in sink[-1] and "-0.0200%" in sink[-1]
+    sk = tr.store.skipped      # 網站靠這個標「資金費率過濾・實盤不做」，要存進狀態檔
+    assert len(sk) == 1 and next(iter(sk.values()))["kind"] == "funding"
+    assert Store(tmp_path / "testnet.json").skipped == sk
     tr.try_open(make_signal(side=LONG, t=T0 + pd.Timedelta(hours=2)))      # 多單不受影響
     assert len(tr.store.positions) == 1
     ex.funding = 0.0001
