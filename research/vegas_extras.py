@@ -22,8 +22,8 @@ import numpy as np
 import pandas as pd
 import requests
 
-from grid_trading.binance_metrics import FIELDS, _first_day, _read_day
-from grid_trading.data_cache import data_dir
+from denny_quant.binance_metrics import FIELDS, _first_day, _read_day
+from denny_quant.data_cache import data_dir
 
 OUT = Path("output")
 MCACHE = data_dir("binance_metrics")
@@ -122,9 +122,9 @@ def attach_daily(times: pd.Series, d: pd.DataFrame, col: str) -> np.ndarray:
 
 def _work(args):
     import research.entry_research as er
-    from grid_trading.pit_universe import coin_of, fetch_symbol
-    from grid_trading.signals.strategy import LONG
-    from grid_trading.signals.vegas_trend import VegasTrend
+    from denny_quant.pit_universe import coin_of, fetch_symbol
+    from denny_quant.signals.strategy import LONG
+    from denny_quant.signals.vegas_trend import VegasTrend
     from research.pit_backtest import KLINE, PLAN
     sym, interval, fee = args
     er.MAX_BARS = 10 ** 9
@@ -177,7 +177,7 @@ def _work(args):
 
 
 def run(fee: float = 0.0005, workers: int = 4) -> pd.DataFrame:
-    from grid_trading.costs import apply_costs
+    from denny_quant.costs import apply_costs
     from research.funding_breadth import attach_b
     from research.funding_rs_filter import funding_features
     from research.universe_buckets import attach_rank
@@ -288,7 +288,7 @@ def filter_flags(tr: pd.DataFrame) -> dict[str, tuple[pd.Series, pd.Series]]:
 # ---------------------------------------------------------------- 報告
 
 def _btc_w() -> pd.DataFrame:
-    from grid_trading.pit_universe import fetch_symbol
+    from denny_quant.pit_universe import fetch_symbol
     return vol_ratio_daily(fetch_symbol("BTCUSDT", "4h"))
 
 
