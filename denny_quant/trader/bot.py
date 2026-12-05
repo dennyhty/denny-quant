@@ -47,7 +47,7 @@ from ..signals import get
 from ..signals.strategy import LONG, Signal
 from ..signals.tracker import breakeven, track
 from ..universe import TOP100, binance_perp_for, monthly_top
-from .binance import DEAD, POST_ONLY_REJECT, BinanceError, BinanceFutures, OrderUnknown
+from .binance import DEAD, NOT_FOUND, POST_ONLY_REJECT, BinanceError, BinanceFutures, OrderUnknown
 from .risk import RiskRules, can_open, risk_multiplier
 from .sizing import Filters, fmt, plan_size, split
 
@@ -932,6 +932,60 @@ class LiveBroker:
     def _is_open(self, pos: dict, oid, kind: str = "algo") -> bool:
         return oid is not None and oid in (self.order_ids(pos["symbol"]) if kind == "limit" else self.open_ids(pos["symbol"]))
 
+    @staticmethod
+    def _lookup(fn, *args) -> dict | None:
+        """查單；幣安回 -2013（查無此單）時回 None。已取消、沒成交、建立超過 3 天的單幣安就查不到了，
+        這不是錯誤，是「單子不在了」：當成錯誤往外丟的話這張持倉每輪都會卡住，止損 / 止盈也不會補掛。"""
+        try:
+            return fn(*args)
+        except BinanceError as e:
+            if e.code != NOT_FOUND:
+                raise
+            return None
+
+    def _replace_tp(self, pos: dict, n: int, oid, name: str, notify) -> None:
+        """止盈單不見了（被取消、過期、查無此單）：用這一份還沒平的數量補掛同一個價位。
+        補掛失敗不往外丟（不能擋住止損的檢查），推播一次，一小時後再試。"""
+        gone, self._gone_fill = getattr(self, "_gone_fill", None), None
+        if gone:  # 限價止盈取消前已部分成交：那部分照成交記帳，只補剩下的
+            done, px = gone
+            pos["fills"].append([done, px or pos["tps"][n]])
+            pos["remaining"] = max(0.0, pos["remaining"] - done)
+            pos["slices"][n] = max(0.0, pos["slices"][n] - done)
+            pos.setdefault("close_orders", []).append(oid)
+        qty = min(pos["slices"][n], pos["remaining"])
+        if qty <= pos["step"] / 2:
+            return
+        retry = pos.setdefault("tp_retry", {})
+        t = time.time()
+        if t - retry.get(str(n), 0) < 3600:
+            return
+        ver = pos.setdefault("tp_version", {})
+        v = ver.get(str(n), 0) + 1
+        ver[str(n)] = v
+        cid = f"{pos['tag']}t{n + 1}r{v}"
+        try:
+            if pos.get("tp_kind") == "limit":
+                r = self.client.limit_order(pos["symbol"], pos["close_side"], pos["side"], fmt(qty, pos["step"]),
+                                            fmt(pos["tps"][n], pos["tick"]), cid, tif="GTC")
+                new = r.get("orderId")
+                self.order_ids(pos["symbol"]).add(new)
+            else:
+                r = self.client.conditional_order(pos["symbol"], pos["close_side"], pos["side"], "TAKE_PROFIT_MARKET",
+                                                  fmt(pos["tps"][n], pos["tick"]), quantity=fmt(qty, pos["step"]),
+                                                  client_id=cid)
+                new = r.get("algoId")
+                self.open_ids(pos["symbol"]).add(new)
+        except BinanceError as e:
+            retry[str(n)] = t
+            print(f"{pos['symbol']} TP{n + 1} 補掛失敗: {e}", flush=True)
+            notify(f"{name}：TP{n + 1} 止盈單不見了，補掛失敗（{e}），一小時後再試；止損照常")
+            return
+        retry.pop(str(n), None)
+        pos["slices"][n] = qty
+        pos["tp_ids"][n] = new
+        notify(f"{name}：TP{n + 1} 止盈單不見了，已補掛在 {pos['tps'][n]:.6g}（數量 {qty:g}）")
+
     def tp_status(self, pos: dict, oid) -> tuple[str, float]:
         """止盈單的狀態，和 status() 一樣的回傳。限價止盈：全部成交才算 filled，部分成交還是 open
         （部分成交的數量在取消時由 _cancel_tps 記帳）。"""
@@ -941,8 +995,14 @@ class LiveBroker:
             return "gone", 0.0
         if oid in self.order_ids(pos["symbol"]):
             return "open", 0.0
-        o = self.client.order_by_id(pos["symbol"], oid)
+        self._gone_fill = None
+        o = self._lookup(self.client.order_by_id, pos["symbol"], oid)
+        if o is None:  # 查無此單：已取消、沒成交又超過 3 天的單幣安就查不到了（有成交的一定查得到）
+            return "gone", 0.0
         st = str(o.get("status") or "").upper()
+        done = float(o.get("executedQty") or 0)
+        if st not in ("FILLED", "NEW", "PARTIALLY_FILLED") and done > pos["step"] / 2:
+            self._gone_fill = (done, float(o.get("avgPrice") or 0))  # 取消前成交了一部分：補掛時要記帳
         if st == "FILLED":
             ids = pos.setdefault("close_orders", [])
             if oid not in ids:
@@ -957,7 +1017,10 @@ class LiveBroker:
             return "gone", 0.0
         if oid in self.open_ids(pos["symbol"]):
             return "open", 0.0
-        o = self.client.algo_order(oid)
+        o = self._lookup(self.client.algo_order, oid)
+        if o is None:  # 查無此單（-2013）：和已取消一樣當作不見了，交給補掛流程，不能讓整張單卡住
+            pos["last_algo_status"] = "查無此單"
+            return "gone", 0.0
         st = str(o.get("algoStatus") or "").upper()
         price = float(o.get("actualPrice") or 0) or float(o.get("triggerPrice") or 0)
         pos["last_algo_status"] = st  # 補掛時寫進推播，之後才查得出止損單是怎麼不見的
@@ -1479,6 +1542,9 @@ class LiveBroker:
             st, price = self.tp_status(pos, pos["tp_ids"][n])
             if st == "pending" and stop_filled:  # 止盈也剛觸發：等它有結果再一起結算
                 return None
+            if st == "gone" and not stop_filled:  # 止盈單不見了（被取消或查無此單）：補掛，不然這份永遠不會出場
+                self._replace_tp(pos, n, pos["tp_ids"][n], name, notify)
+                break
             if st != "filled":
                 break
             q = pos["slices"][n]

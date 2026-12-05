@@ -2049,3 +2049,75 @@ def test_every_skip_reason_is_recorded_for_the_site(tmp_path):
     dup = make_signal(side=LONG, t=T0 + pd.Timedelta(hours=4))
     tr.try_open(dup)
     assert tr.store.skipped[pos_id(dup)]["kind"] == "dup"
+
+
+# ---------- 查無此單（-2013）不能讓持倉卡住（2026-12-05 INJ 實盤） ----------
+def _armed_maker(tmp_path):
+    ex = FakeExchange(price=100.0, df=candles([(101, 99, 100)] * 3))
+    tr, sink, broker = make_maker(tmp_path, ex)
+    tr.try_open(make_signal())
+    pos = next(iter(tr.store.positions.values()))
+    ex.fill_limit(next(iter(ex.orders)))
+    tr.step_manage(T0 + pd.Timedelta(minutes=1))
+    assert "pending" not in pos
+    return ex, tr, sink, pos
+
+
+def _not_found(*a, **k):
+    from denny_quant.trader.binance import BinanceError
+    raise BinanceError(400, -2013, "Order does not exist.")
+
+
+def test_limit_tp_not_found_is_replaced_not_stuck(tmp_path, monkeypatch):
+    ex, tr, sink, pos = _armed_maker(tmp_path)
+    old = pos["tp_ids"][0]
+    ex.orders[old]["status"] = "CANCELED"          # 被取消、沒成交、超過 3 天：幣安查不到
+    real = ex.order_by_id
+    monkeypatch.setattr(ex, "order_by_id", lambda s, oid: _not_found() if oid == old else real(s, oid))
+    tr.step_manage(T0 + pd.Timedelta(minutes=2))
+    assert tr.last_manage_ok                          # 沒有卡住
+    new = pos["tp_ids"][0]
+    assert new != old and ex.orders[new]["status"] == "NEW"
+    assert ex.orders[new]["price"] == pytest.approx(104.0) and ex.orders[new]["qty"] == pytest.approx(pos["slices"][0])
+    assert "TP1 止盈單不見了，已補掛" in sink[-1]
+    ex.fill_limit(new)                                # 補掛的單照常成交、移止損
+    tr.step_manage(T0 + pd.Timedelta(minutes=3))
+    assert pos["tps_hit"] == 1 and "保護止損" in sink[-1]
+
+
+def test_cancelled_tp_with_partial_fill_books_the_fill(tmp_path):
+    ex, tr, sink, pos = _armed_maker(tmp_path)
+    old = pos["tp_ids"][0]
+    slice0, rem = pos["slices"][0], pos["remaining"]
+    ex.fill_limit(old, 0.05)
+    ex.orders[old]["status"] = "CANCELED"
+    tr.step_manage(T0 + pd.Timedelta(minutes=2))
+    assert pos["remaining"] == pytest.approx(rem - 0.05)
+    assert pos["slices"][0] == pytest.approx(slice0 - 0.05)
+    assert ex.orders[pos["tp_ids"][0]]["qty"] == pytest.approx(slice0 - 0.05)
+
+
+def test_tp_replace_failure_does_not_block_and_retries_hourly(tmp_path, monkeypatch):
+    from denny_quant.trader.binance import BinanceError
+    ex, tr, sink, pos = _armed_maker(tmp_path)
+    ex.orders[pos["tp_ids"][0]]["status"] = "CANCELED"
+    calls = []
+
+    def boom(*a, **k):
+        calls.append(1)
+        raise BinanceError(400, -2022, "ReduceOnly Order is rejected.")
+    monkeypatch.setattr(ex, "limit_order", boom)
+    tr.step_manage(T0 + pd.Timedelta(minutes=2))
+    tr.step_manage(T0 + pd.Timedelta(minutes=3))
+    assert len(calls) == 1 and "補掛失敗" in sink[-1]
+    assert "管理失敗" not in " ".join(sink)
+
+
+def test_stop_not_found_is_replaced(tmp_path, monkeypatch):
+    ex, tr, sink, pos = _armed_maker(tmp_path)
+    old = pos["stop_id"]
+    ex.algo.pop(old)                                  # 止損不在掛單清單，查也查不到
+    monkeypatch.setattr(ex, "algo_order", _not_found)
+    tr.step_manage(T0 + pd.Timedelta(minutes=2))
+    assert pos["stop_id"] != old and pos["stop_id"] in ex.algo
+    assert "止損單不見了（交易所狀態 查無此單），已補掛" in sink[-1]
