@@ -177,6 +177,9 @@ class FakeExchange:
         if getattr(self, "reject_post_only", False) and tif == "GTX":
             from denny_quant.trader.binance import BinanceError
             raise BinanceError(400, -5022, "Post Only order will be rejected")
+        if (side == "BUY") != (ps == "LONG") and float(quantity) > self.pos.get((symbol, ps), 0.0) + 1e-9:
+            from denny_quant.trader.binance import BinanceError  # 平倉單（只減倉）比倉位大：幣安拒絕
+            raise BinanceError(400, -2022, "ReduceOnly Order is rejected.")
         oid = self.next_order
         self.next_order += 1
         if not hasattr(self, "orders"):
@@ -2121,3 +2124,45 @@ def test_stop_not_found_is_replaced(tmp_path, monkeypatch):
     tr.step_manage(T0 + pd.Timedelta(minutes=2))
     assert pos["stop_id"] != old and pos["stop_id"] in ex.algo
     assert "止損單不見了（交易所狀態 查無此單），已補掛" in sink[-1]
+
+
+# ---------- 補掛止盈時價格已越過止盈價 / 倉位已經不在（2026-12-06 測試網 CRV、XPL、FET） ----------
+def test_gone_tp_beyond_price_closes_slice_at_market_and_counts_as_hit(tmp_path):
+    ex = FakeExchange(price=101.0)
+    tr, sink = make_trader(tmp_path, LiveBroker(ex, ex, Config()), ex)   # 條件單止盈（舊單）
+    tr.try_open(make_signal())
+    pos = next(iter(tr.store.positions.values()))
+    tp1 = pos["tp_ids"][0]
+    ex.cancel_conditional(tp1)                       # 止盈被取消（不見了）
+    ex.px = pos["tps"][0] + 1                        # 價格已越過 TP1：條件單會被 -2021 拒絕
+    rem = pos["remaining"]
+    tr.step_manage(T0 + pd.Timedelta(minutes=1))
+    assert pos["tps_hit"] == 1
+    assert pos["remaining"] == pytest.approx(rem - pos["slices"][0])
+    assert pos["fills"][-1][1] == pytest.approx(ex.px)
+    assert any("TP1 觸及" in m for m in sink) and any("保護止損" in m for m in sink)
+    assert "管理失敗" not in " ".join(sink) and "補掛失敗" not in " ".join(sink)
+
+
+def test_gone_tp_on_flat_position_is_booked_and_closed(tmp_path):
+    ex, tr, sink, pos = _armed_maker(tmp_path)
+    ex.orders[pos["tp_ids"][0]]["status"] = "CANCELED"
+    ex.pos[("XUSDT", pos["side"])] = 0.0             # 倉位在交易所上已經不在
+    tr.step_manage(T0 + pd.Timedelta(minutes=2))
+    assert not tr.store.positions and len(tr.store.ledger) == 1
+    assert any("交易所上也已經沒有這個倉位" in m for m in sink)
+
+
+def test_same_tp_replace_error_is_pushed_once(tmp_path, monkeypatch):
+    from denny_quant.trader.binance import BinanceError
+    ex, tr, sink, pos = _armed_maker(tmp_path)
+    ex.orders[pos["tp_ids"][0]]["status"] = "CANCELED"
+
+    def boom(*a, **k):
+        raise BinanceError(400, -2022, "ReduceOnly Order is rejected.")
+    monkeypatch.setattr(ex, "limit_order", boom)
+    pos.setdefault("tp_retry", {})
+    for k in range(3):
+        pos["tp_retry"].clear()                       # 模擬過了一小時再試
+        tr.step_manage(T0 + pd.Timedelta(minutes=2 + k))
+    assert sum("補掛失敗" in m for m in sink) == 1
