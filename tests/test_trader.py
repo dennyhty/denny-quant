@@ -1677,11 +1677,13 @@ E_T = pd.Timestamp("2026-11-20", tz="UTC")   # 吞沒 K 的收盤時間（= 訊�
 DAY_MS = 86_400_000
 
 
-def engulf_signal(side=SHORT, px=100.0, risk=6.0, t=E_T):
+def engulf_signal(side=SHORT, px=100.0, risk=6.0, t=E_T, w2=False):
+    """w2=False：2026-12-06 以前的舊規則（1R 全平，訊號裡沒有 ema_exit，狀態檔裡的舊單長這樣）；w2=True：新規則。"""
     d = 1 if side == LONG else -1
+    ex = {"portions": [0.5], "ema_exit": 20} if w2 else {"portions": [1.0]}
     return Signal("XUSDT", "1D", side, t, px, px - d * risk, [px + d * risk], "engulf_1d",
                   {"atr": risk / 1.5, "adv_usdt": 1e6},
-                  {"portions": [1.0], "limit": True, "fill_bars": 3, "max_bars": 60, "bar_ms": DAY_MS})
+                  {**ex, "limit": True, "fill_bars": 3, "max_bars": 60, "bar_ms": DAY_MS})
 
 
 def make_engulf(tmp_path, ex, monkeypatch, at=None, **kw):
@@ -2166,3 +2168,81 @@ def test_same_tp_replace_error_is_pushed_once(tmp_path, monkeypatch):
         pos["tp_retry"].clear()                       # 模擬過了一小時再試
         tr.step_manage(T0 + pd.Timedelta(minutes=2 + k))
     assert sum("補掛失敗" in m for m in sink) == 1
+
+
+# ---------- 日線吞沒 W2 出場（2026-12-06 起）----------
+def w2_klines(last_rows):
+    """40 根 100 附近的日線（到訊號那天為止）+ 之後的 (high, low, close)；EMA20 約 100。"""
+    return candles([(100.5, 99.5, 100)] * 40 + last_rows, start=E_T - pd.Timedelta(days=40), freq="1D")
+
+
+def w2_open(tmp_path, monkeypatch, rows, **kw):
+    ex = FakeExchange(price=100.0, df=w2_klines(rows))
+    tr, sink, broker, clock = make_engulf(tmp_path, ex, monkeypatch, **kw)
+    tr.try_open(engulf_signal(w2=True))
+    pos = next(iter(tr.store.positions.values()))
+    ex.fill_limit(pos["pending"]["order"])
+    tr.step_manage(at(clock))
+    return ex, tr, sink, clock, pos
+
+
+def test_engulf_w2_tp1_closes_half_then_be_stop_and_no_second_tp(tmp_path, monkeypatch):
+    ex, tr, sink, clock, pos = w2_open(tmp_path, monkeypatch, [(100.5, 93, 95)])
+    assert pos["slices"] == [pytest.approx(0.208), pytest.approx(0.208)] and len(pos["tp_ids"]) == 1
+    tps = [o for o in ex.algo.values() if o["type"] == "TAKE_PROFIT_MARKET"]
+    assert len(tps) == 1 and tps[0]["qty"] == pytest.approx(0.208)                     # 1R 平一半
+    ex.trigger("TAKE_PROFIT_MARKET", oid=pos["tp_ids"][0])
+    tr.step_manage(at(clock))
+    assert pos["tps_hit"] == 1 and pos["remaining"] == pytest.approx(0.208)
+    live_stop = [o for o in ex.algo.values() if o["type"] == "STOP_MARKET" and o.get("status", "NEW") == "NEW"]
+    assert any(o["trigger"] == pytest.approx(pos["be"]) and o["qty"] == pytest.approx(0.208) for o in live_stop)
+    assert len([o for o in ex.algo.values() if o["type"] == "TAKE_PROFIT_MARKET"]) == 0       # 剩下那半沒有止盈單（TP1 已成交）
+    assert any("TP1 觸及" in m for m in sink) and any("保護止損設於" in m for m in sink)
+    # 同一天（TP1 那天）還沒收盤、之後幾輪都不會再掛止盈單或平倉
+    for _ in range(3):
+        clock[0] += 3600
+        tr.step_manage(at(clock))
+    assert pos["id"] in tr.store.positions and pos["remaining"] == pytest.approx(0.208)
+
+
+def test_engulf_w2_closes_rest_at_market_when_daily_close_crosses_back_over_ema20(tmp_path, monkeypatch):
+    # 11-20 TP1 日收 95（EMA20 下方，空單不出）、11-21 收 96（不出）、11-22 收 101（漲回 EMA20 之上）→ 11-23 00:00 平倉
+    ex, tr, sink, clock, pos = w2_open(tmp_path, monkeypatch, [(100.5, 93, 95), (97, 95, 96), (101.5, 96, 101), (101, 100, 100.5)])
+    ex.trigger("TAKE_PROFIT_MARKET", oid=pos["tp_ids"][0])
+    tr.step_manage(at(clock))
+    assert pos["tps_hit"] == 1
+    for days, still_open in ((1, True), (2, True)):
+        clock[0] = E_T.timestamp() + days * 86400 + 5
+        tr.step_manage(at(clock))
+        assert tr.store.positions and still_open
+    ex.px = 101.0
+    clock[0] = E_T.timestamp() + 3 * 86400 + 5
+    tr.step_manage(at(clock))
+    assert not tr.store.positions and not ex.positions() and not any(
+        o["type"] == "STOP_MARKET" and o.get("status", "NEW") == "NEW" for o in ex.algo.values())
+    row = tr.store.ledger[-1]
+    assert row["strategy"] == "engulf_1d" and row["pnl_source"] == "fills"
+    assert any("EMA20" in m and "市價平掉剩下的一半" in m for m in sink)
+
+
+def test_engulf_w2_late_discovered_tp1_ignores_the_bar_that_closed_before_it(tmp_path, monkeypatch):
+    # 11-20 沒碰 TP1、收 101（會算漲回）；TP1 在 11-21 才到：11-21 00:00 剛過時發現的 TP1 其實是 11-21 的事，不能用 11-20 的收盤平倉
+    ex, tr, sink, clock, pos = w2_open(tmp_path, monkeypatch, [(102, 99.5, 101), (101, 93, 96)])
+    clock[0] = E_T.timestamp() + 86400 + 30
+    ex.trigger("TAKE_PROFIT_MARKET", oid=pos["tp_ids"][0])
+    ex.df = w2_klines([(102, 99.5, 101)])                          # 此時 11-21 那根還沒收完，K 線裡只有 11-20
+    tr.step_manage(at(clock))
+    assert pos["tps_hit"] == 1 and tr.store.positions
+
+
+def test_engulf_legacy_single_tp_position_still_closes_fully_without_ema_logic(tmp_path, monkeypatch):
+    ex = FakeExchange(price=100.0, df=w2_klines([(100.5, 93, 95)] + [(110, 99, 105)] * 3))
+    tr, sink, _, clock = make_engulf(tmp_path, ex, monkeypatch)
+    tr.try_open(engulf_signal())                                          # 舊規則：portions [1.0]、沒有 ema_exit
+    pos = next(iter(tr.store.positions.values()))
+    ex.fill_limit(pos["pending"]["order"])
+    tr.step_manage(at(clock))
+    assert pos["slices"][0] == pytest.approx(0.416)
+    ex.trigger("TAKE_PROFIT_MARKET", oid=pos["tp_ids"][0])
+    tr.step_manage(at(clock))
+    assert not tr.store.positions and not ex.positions()

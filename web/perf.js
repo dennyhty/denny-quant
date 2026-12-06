@@ -223,7 +223,7 @@
       ? `<div class="row-between"><h3>日線 EMA8/20 吞沒 <span class="chip tag-chip">實盤規則回測</span></h3></div>
         <p class="muted">${m.start} ~ ${m.end}，${m.coins} 個幣，幣安 USDT 永續（每月用上個月成交額前 100 名，含後來下市的幣）。
           每筆風險 ${(data.risk * 100).toFixed(2)}%，<b>已扣</b>手續費每邊 0.05%、滑價和資金費率。規則：日線 EMA8/20 5 根內剛交叉＋同向吞沒 K，
-          掛單在吞沒 K 實體一半、3 天內沒成交取消，止損 1.5 ATR，1R 全部出場，60 天到期平倉。這是用現在的規則回頭算，不是實際成交。</p>`
+          掛單在吞沒 K 實體一半、3 天內沒成交取消，止損 1.5 ATR，1R 平一半、止損移到保本，另一半等日線收盤跌回（空單漲回）EMA20 才平倉，60 天到期平倉。這是用現在的規則回頭算，不是實際成交。</p>`
       : `<div class="row-between"><h3>維加斯順勢 <span class="chip tag-chip">實盤規則回測</span></h3>
           <div class="seg small">${Object.keys(data.books).map((k) => `<button data-book="${k}" class="${k === book ? "on" : ""}">${k === "4H+2H" ? "4H+2H 實盤" : k}</button>`).join("")}</div></div>
         <p class="muted">${m.start} ~ ${m.end}，${m.coins} 個幣，幣安合約（上市前接現貨）。每筆風險 ${(data.risk * 100).toFixed(2)}%，
@@ -277,7 +277,7 @@
       <div class="panel"><h3>每月報酬（單利 %）</h3>${monthGrid(B.monthly)}</div>
       <div class="panel"><h3>多空、週期拆開</h3>${splitTable(B)}</div>
       <div class="panel"><h3>每筆 R 的分布</h3>${histSvg(B.histogram)}
-        <p class="muted">${engulf ? "−1R 附近是止損，+1R 附近是止盈（全部出場），中間的是 60 天到期平倉。" : "−1R 附近是止損，0 附近是保本出場，右邊的長尾是追蹤止損抓到的大行情。勝率主要由出場規則決定。"}</p></div>
+        <p class="muted">${engulf ? "−1R 附近是止損，0 附近多是 1R 平一半後保本出場，右邊是另一半等到 EMA20 跌回才出場的獲利，另有 60 天到期平倉。" : "−1R 附近是止損，0 附近是保本出場，右邊的長尾是追蹤止損抓到的大行情。勝率主要由出場規則決定。"}</p></div>
       <div class="panel caveat"><h3>要打折看的地方</h3><ul>${caveats}
       </ul></div>`;
     el.querySelectorAll("[data-book]").forEach((x) => x.addEventListener("click", () => { book = x.dataset.book; store("perf-book", book); renderPerf(); }));

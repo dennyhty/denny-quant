@@ -10,6 +10,8 @@
 - 限價進場的訊號（exit["limit"]，例如日線吞沒）：訊號價是掛單價，訊號後的 exit["fill_bars"] 根內價格碰到掛單價才算成交
   （狀態 PENDING = 還在等，成交後 OPEN），沒成交就 EXPIRED（未成交取消，不算交易）。成交那根只看止損（碰到就算止損），
   止盈、保護止損從下一根起算；exit["max_bars"] 是成交後（不含成交那根）最多幾根，超過就在那根收盤平倉。
+- 日線吞沒 W2（exit["ema_exit"] = EMA 週期）：TP1 平 exit["portions"][0]（一半）、止損移到 BE；剩下的沒有止盈，
+  TP1 之後（含 TP1 那根）第一根收完的日線收盤跌回（空單漲回）EMA 就用收盤價全平。只有帶這個旗標才啟用，維加斯不受影響。
 - max_bars 預設 None：沒有時間上限，只有止損、止盈、追蹤止損出場（和實盤一致）。傳入數字才會在超過那根數後收盤平倉。
 """
 
@@ -19,6 +21,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
+from .. import indicators as ind
 from .strategy import Signal
 
 PORTIONS = (1 / 3, 1 / 3, 1 / 3)
@@ -26,7 +29,7 @@ PORTIONS = (1 / 3, 1 / 3, 1 / 3)
 
 @dataclass
 class Event:
-    kind: str      # FILLED / EXPIRED / TP1 / TP2 / TP3 / STOP_MOVED / TRAIL_MOVED / SL / BE_EXIT / PROTECT_EXIT / TRAIL_EXIT / TIMEOUT
+    kind: str      # FILLED / EXPIRED / TP1 / TP2 / TP3 / STOP_MOVED / TRAIL_MOVED / SL / BE_EXIT / PROTECT_EXIT / TRAIL_EXIT / TIMEOUT / EMA_EXIT
     time: pd.Timestamp
     price: float
     text: str
@@ -79,6 +82,8 @@ def track(sig: Signal, candles: pd.DataFrame, fee: float = 0.0005, max_bars: int
     res = TrackResult(status="PENDING" if limit else "OPEN", stop=sig.sl, be=be)
     portions = plan.get("portions") or PORTIONS
     trail = plan.get("trail") or 0.0
+    ema_n = int(plan.get("ema_exit") or 0)
+    ema_all = ind.ema(candles["close"], ema_n).tolist() if ema_n else None  # 日線收盤 EMA（用全部 K 線算，和 Engulf1D.prepare 一致）
     extreme = sig.price
     announced = None  # 上次通知的追蹤止損價；移動超過 trail/6（約 0.5 ATR）才再通知，免得每根 K 線都推播
     # 只取訊號後最多 max_bars 根，轉成 list 逐根跑（iterrows 很慢，回測時會被呼叫上千次）
@@ -88,6 +93,7 @@ def track(sig: Signal, candles: pd.DataFrame, fee: float = 0.0005, max_bars: int
     highs = candles["high"].iloc[start:end].tolist()
     lows = candles["low"].iloc[start:end].tolist()
     closes = candles["close"].iloc[start:end].tolist()
+    emas = ema_all[start:end] if ema_all is not None else None
 
     def close_part(portion: float, price: float):
         move = d * (price - sig.price)
@@ -130,17 +136,23 @@ def track(sig: Signal, candles: pd.DataFrame, fee: float = 0.0005, max_bars: int
             break
         favorable = high if d > 0 else low
         while res.tps_hit < len(sig.tps) and d * (favorable - sig.tps[res.tps_hit]) >= 0:
-            n = res.tps_hit
-            tp = sig.tps[n]
-            close_part(portions[n], tp)
+            k = res.tps_hit
+            tp = sig.tps[k]
+            close_part(portions[k], tp)
             res.tps_hit += 1
-            res.events.append(Event(f"TP{n + 1}", t, tp, f"TP{n + 1} 觸及 {_fmt(tp)}"))
-            new_stop = be if n == 0 else (sig.tps[n - 1] if n == 1 else None)
-            if new_stop is not None and (n + 1 < len(sig.tps) or trail):  # 最後一個 TP 又沒有追蹤：已經全平，不必再移止損
+            res.events.append(Event(f"TP{k + 1}", t, tp, f"TP{k + 1} 觸及 {_fmt(tp)}"))
+            new_stop = be if k == 0 else (sig.tps[k - 1] if k == 1 else None)
+            if new_stop is not None and (k + 1 < len(sig.tps) or trail or ema_n):  # 最後一個 TP 又沒有追蹤：已經全平，不必再移止損
                 res.stop = new_stop
                 res.events.append(Event("STOP_MOVED", t, new_stop, f"保護止損設於 {_fmt(new_stop)}"))
-        if res.tps_hit == len(sig.tps) and (not trail or res.remaining <= 1e-9):
+        if res.tps_hit == len(sig.tps) and (not (trail or ema_n) or res.remaining <= 1e-9):
             res.remaining = 0.0
+            res.status = "CLOSED"
+            break
+        # W2：TP1 之後（含 TP1 那根）收完的日線收盤跌回（空單漲回）EMA，用收盤價平掉剩下的；那根要已經收完才算
+        if ema_n and res.tps_hit >= 1 and res.remaining > 1e-9 and idx < n - 1 and d * (close - emas[idx]) < 0:
+            close_part(res.remaining, float(close))
+            res.events.append(Event("EMA_EXIT", t, float(close), f"日線收盤 {_fmt(close)} {'跌破' if d > 0 else '漲回'} EMA{ema_n}，剩餘倉位收盤平倉"))
             res.status = "CLOSED"
             break
         if trail and res.tps_hit == len(sig.tps):

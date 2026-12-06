@@ -1,5 +1,7 @@
 """日線吞沒策略 engulf_1d：訊號規則、限價進場的追蹤（tracker）、網站紀錄的狀態。"""
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -44,7 +46,8 @@ def test_matches_research_signals_orders_and_exits():
         total += len(ours)
         for s in ours:
             i = _idx(df, s)
-            tr = track(s, df, 0.0005)
+            old = {k: v for k, v in s.exit.items() if k != "ema_exit"}  # 研究的 tp1 是舊規則（1R 全平）：比對進場和 TP1 時點
+            tr = track(replace(s, exit={**old, "portions": [1.0]}), df, 0.0005)
             if i not in orders:  # 3 根內沒碰到掛單價
                 assert tr.status in ("EXPIRED", "PENDING")
                 continue
@@ -86,7 +89,7 @@ def test_signal_rules_short_and_long_and_atr():
     atr = float(d["atr"].iloc[-1])
     assert s.price == pytest.approx(px) and s.sl == pytest.approx(px + 1.5 * atr)
     assert s.tps == [pytest.approx(px - 1.5 * atr)]            # 1R
-    assert s.exit["portions"] == [1.0] and s.exit["limit"] and s.exit["fill_bars"] == 3 and s.exit["max_bars"] == 60
+    assert s.exit["portions"] == [0.5] and s.exit["ema_exit"] == 20 and s.exit["limit"] and s.exit["fill_bars"] == 3 and s.exit["max_bars"] == 60
     assert s.time == df["time"].iloc[-1] + DAY and s.strategy == "engulf_1d"
     # 鏡像做多
     mirror = _frame([(300 - o_, 300 - l_, 300 - h_, 300 - c_) for o_, h_, l_, c_ in rows])
@@ -204,3 +207,65 @@ def test_engine_notifies_pending_fill_and_expiry_with_strategy_label(tmp_path):
     eng.signals = {pending["id"]: pending}
     eng._notify({filled["id"]: filled})
     assert any(n["kind"] == "FILLED" and "掛單成交" in n["text"] for n in eng.notifications)
+
+
+def _w2_sig(side=SHORT, px=100.0, risk=6.0):
+    d = 1 if side == LONG else -1
+    return Signal("XUSDT", "1D", side, pd.Timestamp("2026-01-01", tz="UTC"), px, px - d * risk, [px + d * risk],
+                  "engulf_1d", {}, {"portions": [0.5], "ema_exit": 20, "limit": True, "fill_bars": 3, "max_bars": 60,
+                                    "bar_ms": 86_400_000})
+
+
+def test_w2_tp1_half_then_breakeven_then_ema_cross_back_close():
+    s = _w2_sig()
+    fee = 0.0005
+    # 成交（碰 100）→ TP1（低 93.5 <= 94，收 95，在 EMA20 下方：空單不出）→ 收 96（不出）→ 收 99.5 漲回 EMA20 之上：收盤平倉
+    df = _frame([(99, 100, 98, 99), (99, 99.5, 93.5, 95), (95, 97, 94.5, 96), (96, 99.6, 95.5, 99.5), (99.5, 100, 99, 99.5)])
+    e20 = ind.ema(df["close"], 20)
+    assert e20.iloc[2] > 96 and e20.iloc[3] < 99.5
+    tr = track(s, df, fee)
+    assert [e.kind for e in tr.events] == ["FILLED", "TP1", "STOP_MOVED", "EMA_EXIT"] and tr.status == "CLOSED"
+    assert tr.be == pytest.approx(100 * (1 - 2 * fee))                 # 空單保本在進場價下方一點
+    assert tr.events[2].price == pytest.approx(tr.be)
+    ex = tr.events[-1]
+    assert ex.time == df["time"].iloc[3] and ex.price == pytest.approx(99.5)
+    assert tr.tps_hit == 1 and tr.remaining == pytest.approx(0.0)
+    r1 = 0.5 * (6 - fee * (100 + 94)) / 6
+    r2 = 0.5 * (0.5 - fee * (100 + 99.5)) / 6
+    assert tr.realized_r == pytest.approx(r1 + r2)
+
+
+def test_w2_ema_exit_on_the_tp1_bar_itself_counts():
+    s = _w2_sig(LONG)  # 多單 TP1 = 106：TP1 那天收盤（101）已經跌回 EMA20（約 101.9）之下，當天收盤就出
+    df = _frame([(101, 102, 99.5, 102), (102, 107, 100.5, 101), (101, 102, 100.5, 101.5)])
+    tr = track(s, df, 0.0005)
+    assert [e.kind for e in tr.events] == ["FILLED", "TP1", "STOP_MOVED", "EMA_EXIT"]
+    assert tr.events[-1].time == df["time"].iloc[1] and tr.events[-1].price == pytest.approx(101)
+
+
+def test_w2_no_ema_exit_while_bar_is_still_forming():
+    s = _w2_sig()
+    df = _frame([(99, 100, 98, 99), (99, 99.5, 93.5, 95), (95, 97, 94.5, 96), (96, 99.6, 95.5, 99.5)])  # 最後一根還沒收完
+    assert [e.kind for e in track(s, df, 0.0005).events] == ["FILLED", "TP1", "STOP_MOVED"]
+
+
+def test_w2_be_stop_after_tp1_beats_ema_check_on_same_bar():
+    s = _w2_sig()
+    df = _frame([(99, 100, 98, 99), (99, 99.5, 93.5, 95), (95, 101, 94.5, 99.5), (99, 100, 98, 99)])  # 第 3 根高點 101 > 保本 99.9
+    tr = track(s, df, 0.0005)
+    assert [e.kind for e in tr.events][-1] == "BE_EXIT"
+
+
+def test_w2_stop_before_tp1_is_plain_stop_and_no_ema_exit():
+    s = _w2_sig()
+    rows = [(99, 100, 98, 99)] * 3 + [(99, 100.2, 98, 99), (99, 107, 98, 106)]   # 成交後下一根漲到 107 > 止損 106
+    tr = track(s, _frame(rows), 0.0005)
+    assert [e.kind for e in tr.events] == ["FILLED", "SL"] and tr.status == "CLOSED" and tr.tps_hit == 0
+    assert tr.realized_r == pytest.approx(-1 - 0.0005 * (100 + 106) / 6)
+
+
+def test_w2_time_exit_still_applies_to_remaining_half():
+    s = replace(_w2_sig(), exit={**_w2_sig().exit, "max_bars": 3})
+    rows = [(99, 100.2, 98, 99), (99, 99.5, 93.5, 94), (94, 95, 93, 94), (94, 95, 93, 94), (94, 95, 93, 94), (94, 95, 93, 94)]
+    tr = track(s, _frame(rows), 0.0005)
+    assert [e.kind for e in tr.events][-1] == "TIMEOUT" and tr.tps_hit == 1 and tr.remaining == pytest.approx(0.0)
