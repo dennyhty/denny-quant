@@ -296,7 +296,10 @@ async function loadSkipInfo() {
     skipInfo = {};
     const bk = (t.books || {});
     const book = bk.live || bk.testnet || {};   // 以實盤為準（沒有實盤才看測試網）
-    skipInfo = book.skipped || {};
+    // 補記（skip_backfill.json）：交易程式 12/4 前還不會記原因，從 VPS 日誌的「不做」那行補回來；程式自己的紀錄優先
+    let back = {};
+    try { back = await api(`skip_backfill.json?v=${APP_VERSION || ""}`); } catch { /* 沒有補記檔 */ }
+    skipInfo = { ...back, ...(book.skipped || {}) };
     takenIds = new Set([...(book.positions || []), ...(book.ledger || [])].map((x) => x.id));
     livePool = (book.pool || []).length ? new Set(book.pool) : null;
   } catch { /* 本機模式或還沒有資料 */ }
