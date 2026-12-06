@@ -12,9 +12,9 @@ const KIND_TEXT = { TP1: "TP1 觸及", TP2: "TP2 觸及", TP3: "TP3 觸及", STO
 function exitRuleText(s) {
   const e = s.exit || {};
   const n = s.tps.length;
-  if (e.limit) {  // 日線吞沒：掛單進場、單一 1R 止盈全平
+  if (e.limit) {  // 日線吞沒：掛單進場、1R 平一半、其餘等 EMA20
     const rr = +(Math.abs(s.tps[0] - s.price) / Math.abs(s.price - s.sl)).toFixed(2);
-    return `掛單在吞沒 K 實體一半（${fp(s.price)}），${e.fill_bars || 3} 天內沒成交就取消；成交後止損 1.5 倍 ATR（從掛單價算），TP1（${rr}R）全平，沒有保本和追蹤；成交後 ${e.max_bars || 60} 根日線還沒出場就收盤平倉`;
+    return `掛單在吞沒 K 實體一半（${fp(s.price)}），${e.fill_bars || 3} 天內沒成交就取消；成交後止損 1.5 倍 ATR（從掛單價算），TP1（${rr}R）平一半、止損移到保本，另一半等日線收盤跌回（空單漲回）EMA20 才平倉；${e.max_bars || 60} 根日線到期`;
   }
   const parts = (e.portions || [1 / 3, 1 / 3, 1 / 3]).slice(0, n);
   const fr = (p) => Math.abs(p - 0.5) < 1e-6 ? "一半" : Math.abs(p - 1 / 3) < 1e-6 ? "1/3" : Math.abs(p - 0.25) < 1e-6 ? "1/4" : `${Math.round(p * 100)}%`;

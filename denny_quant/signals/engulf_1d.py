@@ -7,8 +7,11 @@
 - 做空：EMA8 < EMA20（收盤後），而且前 5 根（i-5 .. i-1）至少有一根 EMA8 >= EMA20（剛向下交叉）；
   剛收盤的 K 棒是看跌吞沒（前一根收紅、這根收黑、開盤 >= 前收 × 0.9995、收盤 < 前一根開盤）。做多反過來。
 - 進場：限價單掛在吞沒 K 的實體中點（開盤 + 收盤）/ 2，之後 3 根日線內（訊號收盤後 3 天）沒成交就取消，不追市價。
-- 止損：從掛單價算 1.5 × ATR（ATR 是訊號 K 棒的）；止盈：只有一個，1R、平 100%，沒有保本、沒有追蹤。
-- 成交後超過 60 根日線還沒出場就用收盤價平倉。
+- 止損：從掛單價算 1.5 × ATR（ATR 是訊號 K 棒的）。
+- 出場（2026-12-06 起 W2，研究 research/engulf_1d_tp.py）：1R 平一半，之後剩餘一半的止損移到 BE（進場價加來回手續費）；
+  剩下的一半沒有止盈單，TP1 之後（含 TP1 那天）第一根收盤的日線，收盤價跌回（空單漲回）EMA20 就用市價平倉。
+  TP1 之前和以前一樣，只有止損和 60 根到期。
+- 成交後超過 60 根日線還沒出場就用收盤價平倉（剩下多少平多少）。
 - 沒有 30 天成交額門檻（交易程式的 --min-adv 只用在維加斯，這個策略另用 --engulf-min-adv，預設 0）。
 """
 
@@ -25,6 +28,7 @@ FILL_BARS = 3       # 掛單有效幾根日線
 MAX_BARS = 60       # 成交後最多持有幾根日線
 SL_ATR = 1.5
 TP_R = 1.0
+EMA_EXIT = 20       # TP1 之後，日線收盤跌回（空單漲回）這條 EMA 就平掉剩下的一半
 
 
 @register
@@ -33,8 +37,8 @@ class Engulf1D(Strategy):
     title = "日線 EMA8/20 吞沒"
     short = "日線吞沒"
     description = ("日線 EMA8 剛和 EMA20 交叉（5 根內）後，出現順著新方向的吞沒 K 棒時，限價掛在吞沒 K 實體一半，"
-                   "3 天內沒成交就取消（不追市價）。止損從掛單價算 1.5 倍 ATR；只有 1R 一個止盈、平 100%，沒有保本和追蹤；"
-                   "成交後 60 根日線還沒出場就收盤平倉。同一個幣同時只做一張，和維加斯互不影響；沒有成交額門檻。")
+                   "3 天內沒成交就取消（不追市價）。止損從掛單價算 1.5 倍 ATR；1R 平一半、止損移到保本，另一半等日線收盤跌回（空單漲回）EMA20 才平倉；"
+                   "60 根日線到期。同一個幣同時只做一張，和維加斯互不影響；沒有成交額門檻。")
     chart_emas = {"EMA8": 8, "EMA20": 20}
     min_bars = 30
     intervals = ("1D",)
@@ -48,7 +52,7 @@ class Engulf1D(Strategy):
         return df
 
     def check(self, df: pd.DataFrame, i: int):
-        """回傳 (side, 止損, [1R 止盈], info)。info["entry"] 是掛單價（吞沒 K 實體中點）。"""
+        """回傳 (side, 止損, [1R 止盈（平一半）], info)。info["entry"] 是掛單價（吞沒 K 實體中點）。"""
         o, c = df["open"].to_numpy(), df["close"].to_numpy()
         e8, e20, atr = df["e8"].to_numpy(), df["e20"].to_numpy(), df["atr"].to_numpy()
         if i < self.min_bars or np.isnan(atr[i]) or atr[i] <= 0:
@@ -87,7 +91,7 @@ class Engulf1D(Strategy):
             if hit is None:
                 continue
             side, sl, tps, info = hit
-            exit_ = {"portions": [1.0], "limit": True, "fill_bars": FILL_BARS, "max_bars": MAX_BARS,
+            exit_ = {"portions": [0.5], "ema_exit": EMA_EXIT, "limit": True, "fill_bars": FILL_BARS, "max_bars": MAX_BARS,
                      "bar_ms": int(bar.total_seconds() * 1000), "close": float(df["close"].iloc[i])}
             out.append(Signal(symbol, interval, side, df["time"].iloc[i] + bar, info["entry"], float(sl),
                               [float(t) for t in tps], self.name, info, exit_))

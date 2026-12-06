@@ -3,7 +3,9 @@
 兩個策略（Denny 2026-11-23 起）：
 - vegas_trend：2H、4H，掛單在訊號收盤價、逾時改市價，止盈 1R/3R/5R（下面的規則）。
 - engulf_1d：日線 EMA8/20 剛交叉 + 吞沒 K，GTC 限價單掛在吞沒 K 實體一半，最多等到訊號收盤後 3 天，沒成交就取消
-  （不追市價）；成交後掛止損（1.5 ATR，從掛單價算）和單一 1R 止盈（全平），沒有保本和追蹤，60 根日線沒結束就市價平倉。
+  （不追市價）；成交後掛止損（1.5 ATR，從掛單價算）和單一 1R 止盈（平一半）；2026-12-06 起（W2）TP1 後剩下一半的止損移到保本、
+  沒有止盈單，TP1 之後第一根收盤的日線收盤跌回（空單漲回）EMA20 就市價平倉；60 根日線沒結束也市價平倉。
+  （舊規則 1R 全平的單，訊號裡沒有 ema_exit，照舊處理）
   和維加斯各自獨立（同幣同向兩邊都可以有單，在幣安上合成同一個倉位，各用自己的數量）。
 
 進場（和網站的實盤維加斯一樣）：
@@ -42,6 +44,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from .. import indicators as ind
 from ..binance_history import binance_symbols
 from ..signals import get
 from ..signals.strategy import LONG, Signal
@@ -1409,6 +1412,37 @@ class LiveBroker:
         if r.get("orderId"):
             pos.setdefault("close_orders", []).append(r["orderId"])
 
+    def _ema_exit_due(self, pos: dict, now: pd.Timestamp) -> bool:
+        """W2 出場（signal.exit["ema_exit"] = EMA 週期，只有新規則的日線吞沒才有）：TP1 觸及之後，
+        第一根收完的日線（含 TP1 那一天）收盤跌回（空單漲回）EMA 就該平掉剩下的。
+        每根日線收盤只查一次；TP1 那天用 K 線高低點判斷（程式晚一點才發現 TP1 成交時，不能拿 TP1 之前收完的那根來算）。"""
+        n = int((pos.get("signal", {}).get("exit") or {}).get("ema_exit") or 0)
+        if not n or pos["tps_hit"] < 1 or not pos.get("exit_at"):
+            return False
+        bar = BAR[pos["interval"]]
+        last_close = int(bar_close(now, pos["interval"]).timestamp() * 1000)
+        if pos.get("ema_checked") == last_close:
+            return False
+        ex = pos["signal"]["exit"]
+        fill = pd.Timestamp(pos["exit_at"] - (int(ex.get("max_bars") or 0) + 1) * int(ex.get("bar_ms") or 86_400_000),
+                            unit="ms", tz="UTC")
+        d = 1 if pos["side"] == LONG else -1
+        df = self.client.klines(pos["symbol"], pos["interval"], KLINE_LIMIT)
+        df = df[df["time"] + bar <= now].reset_index(drop=True)  # 只留收完的日線
+        if df.empty:
+            return False
+        e = ind.ema(df["close"], n)
+        tp = pos["tps"][0]
+        ext = df["high"] if d > 0 else df["low"]
+        hit = df[(df["time"] >= fill) & ((ext - tp) * d >= -pos["tick"])]
+        if hit.empty:  # 收完的日線裡還沒有 TP1 那天（TP1 在還沒收完的這根）：這根收盤後再查
+            return False
+        i = hit.index[0]
+        due = any(d * (df["close"][j] - e[j]) < 0 for j in df.index[df.index >= i])
+        if not due:  # 該平的話不記，平倉失敗下一輪還會再試
+            pos["ema_checked"] = last_close
+        return due
+
     def _flat(self, pos: dict) -> bool:
         """交易所上這個幣這一邊已經沒有倉位。"""
         return self.client.positions().get((pos["symbol"], pos["side"]), 0.0) <= pos["step"] / 2
@@ -1621,6 +1655,12 @@ class LiveBroker:
             self._cancel_orders(pos)
             self._close_rest(pos, "z")
             notify(f"{name}：持倉已滿 {pos['signal']['exit'].get('max_bars', '')} 根 K 線，已市價平倉")
+            return self.finish(pos)
+        if self._ema_exit_due(pos, now):
+            # W2：TP1 之後日線收盤跌回（空單漲回）EMA20：先撤止損（沒有止盈單可撤），再市價平掉剩下的
+            self._cancel_orders(pos)
+            self._close_rest(pos, "e")
+            notify(f"{name}：日線收盤{'跌破' if d > 0 else '漲回'} EMA{pos['signal']['exit']['ema_exit']}，已市價平掉剩下的一半")
             return self.finish(pos)
         # 止盈成交後移止損那一步若中途失敗（例如斷線），tps_hit 已經加上去、止損卻還在舊價位：每輪補移到該在的位置
         want = pos["be"] if pos["tps_hit"] == 1 else pos["tps"][0] if pos["tps_hit"] == 2 else None
