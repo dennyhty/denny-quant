@@ -282,6 +282,24 @@ class BinanceFutures:
                 out[(p["symbol"], side)] = amt
         return out
 
+    def position_risk(self) -> dict[tuple[str, str], dict]:
+        """(代號, LONG/SHORT) → {"amt": 數量, "liq": 強平價, "entry": 均價, "margin": 逐倉保證金}。只列有倉位的。"""
+        out = {}
+        for p in self._request("GET", "/fapi/v2/positionRisk", signed=True):
+            amt = abs(float(p.get("positionAmt") or 0))
+            if amt > 0:
+                side = p.get("positionSide") or ("LONG" if float(p["positionAmt"]) > 0 else "SHORT")
+                out[(p["symbol"], side)] = {"amt": amt, "liq": float(p.get("liquidationPrice") or 0),
+                                            "entry": float(p.get("entryPrice") or 0),
+                                            "margin": float(p.get("isolatedMargin") or 0)}
+        return out
+
+    def add_position_margin(self, symbol: str, position_side: str, amount: float) -> None:
+        """POST /fapi/v1/positionMargin（type=1：增加逐倉保證金）。會動到錢，不自己重送。"""
+        self._request("POST", "/fapi/v1/positionMargin",
+                      {"symbol": symbol, "positionSide": position_side, "amount": f"{amount:.2f}", "type": 1},
+                      signed=True, resend=False)
+
     def signed_get(self, base: str, path: str, params: dict | None = None):
         """簽名的 GET，但送到另一個主機（例如現貨 API https://api.binance.com 的 /sapi/...）；只讀，不重送。"""
         return self._request("GET", path, params, signed=True, tries=1, base=base)

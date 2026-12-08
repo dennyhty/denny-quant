@@ -112,6 +112,9 @@ class Config:
     entry_wait: float = 600.0  # 限價進場最多等幾秒，之後取消、剩下的改市價
     # 資金上限（USDT）：實盤 / 測試網算倉位時，權益最多當作這個數字（帳戶多放的錢不動用）；None = 不設。紙上交易不看這個
     max_equity: float | None = None
+    # 逐倉保證金自動補：強平價比止損近時補保證金，讓強平價落在止損外（止損價的 1%）。False = 不補；每次最多補 margin_topup_cap USDT
+    margin_topup: bool = True
+    margin_topup_cap: float = 5.0
 
 
 def bar_close(now: pd.Timestamp, interval: str) -> pd.Timestamp:
@@ -618,6 +621,14 @@ class Trader:
         if pos.get("warn"):  # 例如槓桿調不下來
             self.notify(f"{_pair(pos['symbol'])} {_pslot(pos)}：{pos.pop('warn')}")
             self.store.save()
+        if not pos.get("pending"):  # 已成交（限價進場還在等的，成交後由 step_manage 補）
+            self._liq_buffer(pos)
+
+    def _liq_buffer(self, pos: dict) -> None:
+        try:
+            self.broker.ensure_liq_buffer(self.store, self.notify, pos["symbol"], pos["side"])
+        except Exception as e:  # 補保證金是額外的保護，出錯不能讓開倉、管理流程失敗
+            print(f"{pos['symbol']} 檢查強平價失敗: {e}", flush=True)
 
     # ---------- 持倉管理 ----------
     def _ban_text(self, t: float, e: Exception | None = None) -> str:
@@ -647,6 +658,7 @@ class Trader:
             # 同幣同方向的其他單：在交易所上是同一個倉位，這張單的單子多平時要從它們扣
             siblings = [p for q, p in self.store.positions.items()
                         if q != pid and p["symbol"] == pos["symbol"] and p["side"] == pos["side"]]
+            was_pending = bool(pos.get("pending"))
             try:
                 result = self.broker.manage(pos, now, self.notify, siblings)
             except Exception as e:
@@ -665,6 +677,8 @@ class Trader:
                 continue
             if pos.get("warn"):
                 self.notify(f"{_pair(pos['symbol'])} {_pslot(pos)}：{pos.pop('warn')}")
+            if was_pending and not pos.get("pending") and not pos.get("drop") and result is None:
+                self._liq_buffer(pos)  # 限價進場剛成交完：強平價離止損夠不夠遠
             pos.pop("last_error", None)  # 這輪沒出錯，之後同樣的錯誤再出現要再通知一次
             if pos.get("drop"):  # 限價進場沒做成（沒成交、或成交後就平掉了）：不記帳本
                 del self.store.positions[pid]
@@ -828,6 +842,9 @@ class PaperBroker:
     def audit(self, store: Store, notify) -> None:
         pass
 
+    def ensure_liq_buffer(self, store: Store, notify, symbol: str | None = None, side: str | None = None) -> None:
+        pass
+
     def begin_step(self) -> None:
         pass
 
@@ -906,6 +923,8 @@ class LiveBroker:
         self.client, self.data, self.cfg = client, data, cfg
         self._open: dict[str, set] | None = None    # 這一輪掛著的條件單（止損、舊的市價止盈）
         self._orders: dict[str, set] | None = None  # 這一輪掛著的一般訂單（限價止盈）
+        self._topup_err: set = set()  # 補保證金失敗過的 (幣, 方向, 錯誤)：同樣的錯誤只推一次
+        self._topup_capped: set = set()  # 補到單次上限還不夠的 (幣, 方向)：不重複補
         self._extra: dict[tuple, float] = {}  # 已經提醒過的「交易所比記錄多」：同一個差異只推一次
 
     def equity(self, store: Store) -> float:
@@ -1099,7 +1118,8 @@ class LiveBroker:
                     raise
                 if cur > leverage:
                     warn = (f"槓桿應降到 {leverage} 倍，但這個幣已有逐倉倉位，幣安不准調低（-4161），"
-                            f"沿用 {cur} 倍開倉：強平價會比止損距離要求的近，請留意")
+                            f"沿用 {cur} 倍開倉：強平價會比止損距離要求的近，"
+                            f"{'程式會自動補逐倉保證金把強平價推到止損外' if self.cfg.margin_topup else '請留意'}")
         store.save()
         return warn
 
@@ -1125,8 +1145,63 @@ class LiveBroker:
         self._extra = seen
 
     def audit(self, store: Store, notify) -> None:
-        """定期比對（Trader 大約每小時叫一次）：一個 positions 請求。"""
+        """定期比對（Trader 大約每小時叫一次）：一個 positions 請求，再檢查各倉位強平價離止損夠不夠遠。"""
         self._check_extra(store, self.client.positions(), notify)
+        self.ensure_liq_buffer(store, notify)
+
+    def ensure_liq_buffer(self, store: Store, notify, symbol: str | None = None, side: str | None = None) -> None:
+        """強平價要在這個幣、這個方向最遠的止損之外（再多留止損價 1%）；不夠就補逐倉保證金。
+        最遠的止損 = 做多取最低、做空取最高（同幣同方向在交易所是同一個倉位）。每次最多補 cfg.margin_topup_cap USDT，
+        補不完會推播說還是不夠。查不到強平價（0）就跳過。出錯只印出來並推播一次，不影響主迴圈。"""
+        if not self.cfg.margin_topup:
+            return
+        stops: dict[tuple, list] = {}
+        for p in store.positions.values():
+            if p.get("pending") or p.get("remaining", 1) <= 0 or (symbol and p["symbol"] != symbol) or (side and p["side"] != side):
+                continue
+            stops.setdefault((p["symbol"], p["side"]), []).append(p["stop"])
+        if not stops:
+            return
+        try:
+            risk = self.client.position_risk()
+        except BinanceError as e:
+            print(f"查強平價失敗: {e}", flush=True)
+            return
+        for (sym, sd), lst in stops.items():
+            info = risk.get((sym, sd))
+            if not info or not info.get("liq") or info["liq"] <= 0:
+                continue
+            long = sd == "LONG"
+            stop = min(lst) if long else max(lst)
+            target = stop * (0.99 if long else 1.01)
+            liq = info["liq"]
+            if (liq <= target) if long else (liq >= target):
+                self._topup_capped.discard((sym, sd))
+                continue  # 強平價已經在止損外
+            if (sym, sd) in self._topup_capped:
+                continue  # 上次已補到單次上限還不夠：不每小時一直補，等人處理（倉位改變、強平價回到止損外後才會再補）
+            amount = max(0.01, math.ceil(abs(liq - target) * info["amt"] * 1.1 * 100 - 1e-9) / 100)
+            cap = self.cfg.margin_topup_cap
+            short = amount > cap
+            if short:
+                amount = cap
+            pair, side_text = _pair(sym), _side_text(sd)
+            try:
+                self.client.add_position_margin(sym, sd, amount)
+                new = self.client.position_risk().get((sym, sd), {}).get("liq") or 0
+            except BinanceError as e:
+                key = (sym, sd, str(e))
+                if key not in self._topup_err:
+                    self._topup_err.add(key)
+                    print(f"{sym} {sd} 補保證金失敗: {e}", flush=True)
+                    notify(f"{pair} {side_text}：強平價 {liq:.6g} 比止損 {stop:.6g} 近，補逐倉保證金失敗：{e}")
+                continue
+            now_txt = f"（新強平價約 {new:.6g}）" if new else ""
+            msg = f"{pair} {side_text}：強平價 {liq:.6g} 比止損 {stop:.6g} 近，已補逐倉保證金 {amount:.2f} U{now_txt}"
+            if short:
+                self._topup_capped.add((sym, sd))
+                msg += f"；單次上限 {cap:g} U，強平價仍比止損近，請自行評估要不要再補"
+            notify(msg)
 
     def reconcile(self, store: Store, notify) -> None:
         """啟動時比對：交易所有、狀態檔沒有的倉位只提醒，不碰；舊版狀態檔的單補上新欄位。"""
