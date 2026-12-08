@@ -1,3 +1,5 @@
+import math
+
 import pandas as pd
 import pytest
 
@@ -109,6 +111,20 @@ class FakeExchange:
 
     def positions(self):
         return {k: v for k, v in self.pos.items() if v > 1e-12}
+
+    def position_risk(self):
+        """強平價：測試用 self.liq[(代號, 方向)] 設定（沒設就是 0 = 查不到）；補保證金後照數量往外推。"""
+        liq = getattr(self, "liq", {})
+        return {k: {"amt": v, "liq": liq.get(k, 0.0), "entry": self.px, "margin": 0.0}
+                for k, v in self.pos.items() if v > 1e-12}
+
+    def add_position_margin(self, symbol, ps, amount):
+        if not hasattr(self, "margin_calls"):
+            self.margin_calls = []
+        self.margin_calls.append((symbol, ps, amount))
+        k = (symbol, ps)
+        d = -1 if ps == "LONG" else 1
+        self.liq[k] = self.liq[k] + d * amount / self.pos[k]
 
     def hedge_mode(self):
         return self.hedge
@@ -912,6 +928,90 @@ def test_leverage_never_raised_above_what_open_positions_allow(tmp_path):
     tr.store.positions.clear()
     tr.try_open(make_signal(risk=4.0, interval="2H", t=T0 + pd.Timedelta(hours=2)))  # 沒有其他倉位：回到 5 倍
     assert calls == [3, 5]
+
+
+# ---------- 強平價保護：自動補逐倉保證金 ----------
+def _open_with_liq(tmp_path, liq, cfg=None, side=LONG):
+    ex = FakeExchange()
+    ex.liq = {("XUSDT", side): liq}
+    ex.margin_calls = []
+    cfg = cfg or Config()
+    tr, sink = make_trader(tmp_path, LiveBroker(ex, ex, cfg), ex)
+    tr.try_open(make_signal(side=side))
+    return ex, tr, sink
+
+
+def test_margin_topup_when_liq_inside_stop(tmp_path):
+    ex, tr, sink = _open_with_liq(tmp_path, 97.0)   # 多單止損 96，目標強平價 95.04
+    pos = next(iter(tr.store.positions.values()))
+    assert len(ex.margin_calls) == 1
+    sym, ps, amount = ex.margin_calls[0]
+    assert (sym, ps) == ("XUSDT", "LONG")
+    assert amount == pytest.approx(math.ceil((97.0 - 96.0 * 0.99) * pos["qty_f"] * 1.1 * 100 - 1e-9) / 100)
+    assert any("比止損" in m and "已補逐倉保證金" in m and "新強平價約" in m for m in sink), sink
+
+
+def test_margin_topup_short_side(tmp_path):
+    ex, tr, sink = _open_with_liq(tmp_path, 103.0, side=SHORT)   # 空單止損 104，目標 105.04
+    assert len(ex.margin_calls) == 1 and ex.margin_calls[0][:2] == ("XUSDT", "SHORT")
+    assert any("已補逐倉保證金" in m for m in sink)
+
+
+def test_no_margin_topup_when_liq_beyond_target(tmp_path):
+    ex, tr, sink = _open_with_liq(tmp_path, 95.0)
+    assert ex.margin_calls == []
+    ex2, tr2, _ = _open_with_liq(tmp_path / "b", 0.0)   # 查不到強平價：跳過
+    assert ex2.margin_calls == []
+
+
+def test_margin_topup_respects_cap(tmp_path):
+    ex, tr, sink = _open_with_liq(tmp_path, 97.0, Config(margin_topup_cap=0.05))
+    assert [c[2] for c in ex.margin_calls] == [0.05]
+    assert any("上限" in m and "仍比止損近" in m for m in sink), sink
+
+
+def test_hourly_audit_tops_up_existing_position(tmp_path):
+    ex, tr, sink = _open_with_liq(tmp_path, 95.0)
+    assert ex.margin_calls == []
+    ex.liq[("XUSDT", "LONG")] = 96.5      # 例如部署前就有的倉位，或價格變動後
+    tr.step_audit(T0 + pd.Timedelta(hours=2))
+    assert len(ex.margin_calls) == 1 and any("已補逐倉保證金" in m for m in sink)
+
+
+def test_margin_topup_uses_widest_stop_of_symbol_side(tmp_path):
+    ex = FakeExchange()
+    ex.liq = {("XUSDT", "LONG"): 93.0}
+    ex.margin_calls = []
+    tr, sink = make_trader(tmp_path, LiveBroker(ex, ex, Config()), ex)
+    tr.try_open(make_signal(risk=4.0))
+    tr.try_open(make_signal(risk=8.0, interval="4H"))   # 最遠止損 92 → 目標 91.08；93 已在止損上方
+    assert ex.margin_calls and ex.liq[("XUSDT", "LONG")] < 91.08 + 0.5
+
+
+def test_margin_topup_off_and_paper_noop(tmp_path):
+    ex, tr, sink = _open_with_liq(tmp_path, 97.0, Config(margin_topup=False))
+    assert ex.margin_calls == []
+    tr.step_audit(T0 + pd.Timedelta(hours=2))
+    assert ex.margin_calls == []
+    from denny_quant.trader.bot import PaperBroker
+    PaperBroker(ex, Config()).ensure_liq_buffer(tr.store, sink.append, "XUSDT", "LONG")
+    assert ex.margin_calls == []
+
+
+def test_margin_topup_error_notifies_once(tmp_path):
+    from denny_quant.trader.binance import BinanceError
+    ex = FakeExchange()
+    ex.liq = {("XUSDT", "LONG"): 97.0}
+
+    def boom(*a):
+        raise BinanceError(400, -4046, "no")
+
+    ex.add_position_margin = boom
+    tr, sink = make_trader(tmp_path, LiveBroker(ex, ex, Config()), ex)
+    tr.try_open(make_signal())
+    assert len(tr.store.positions) == 1 and sum("補逐倉保證金失敗" in m for m in sink) == 1
+    tr.step_audit(T0 + pd.Timedelta(hours=2))
+    assert sum("補逐倉保證金失敗" in m for m in sink) == 1
 
 
 # ---------- 追蹤止損和回測一致 ----------

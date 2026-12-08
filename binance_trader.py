@@ -115,6 +115,8 @@ def main(argv: list[str]) -> int:
                     help="收盤後幾秒再掃描（預設：測試網、正式 15 秒，紙上 75 秒，和測試網錯開）")
     ap.add_argument("--min-adv", type=float, default=3e7,
                     help="近 30 天日均成交額（USDT）低於這個數字的幣不做（預設 3,000 萬，2026-11-21 起；0 = 不設門檻）")
+    ap.add_argument("--no-margin-topup", action="store_true",
+                    help="不自動補逐倉保證金（預設：強平價比止損近時，補保證金把強平價推到止損外 1%%，每次最多 5 USDT）")
     ap.add_argument("--no-engulf", action="store_true",
                     help="關掉日線吞沒策略（engulf_1d，1D 限價單掛 3 天）；預設開（2026-11-23 起）")
     ap.add_argument("--engulf-min-adv", type=float, default=0.0,
@@ -164,7 +166,7 @@ def main(argv: list[str]) -> int:
                  engulf=not a.no_engulf, engulf_min_adv=a.engulf_min_adv,
                  skip_neg_funding_short=not a.allow_neg_funding_short,
                  market_neg_funding_max=a.market_neg_funding_max, entry_wait=a.entry_wait, auto_coins=not a.fixed_coins,
-                 max_equity=max_equity, maker_entry=not a.taker, maker_tp=not a.taker, scan_delay=(75.0 if a.mode == "paper" else 15.0) if a.scan_delay is None else a.scan_delay)
+                 max_equity=max_equity, margin_topup=not a.no_margin_topup, maker_entry=not a.taker, maker_tp=not a.taker, scan_delay=(75.0 if a.mode == "paper" else 15.0) if a.scan_delay is None else a.scan_delay)
     data = BinanceFutures(MAINNET)
     stream = None
     if a.mode == "paper":
