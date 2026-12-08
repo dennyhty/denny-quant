@@ -924,6 +924,7 @@ class LiveBroker:
         self._open: dict[str, set] | None = None    # 這一輪掛著的條件單（止損、舊的市價止盈）
         self._orders: dict[str, set] | None = None  # 這一輪掛著的一般訂單（限價止盈）
         self._topup_err: set = set()  # 補保證金失敗過的 (幣, 方向, 錯誤)：同樣的錯誤只推一次
+        self._topup_capped: set = set()  # 補到單次上限還不夠的 (幣, 方向)：不重複補
         self._extra: dict[tuple, float] = {}  # 已經提醒過的「交易所比記錄多」：同一個差異只推一次
 
     def equity(self, store: Store) -> float:
@@ -1175,7 +1176,10 @@ class LiveBroker:
             target = stop * (0.99 if long else 1.01)
             liq = info["liq"]
             if (liq <= target) if long else (liq >= target):
+                self._topup_capped.discard((sym, sd))
                 continue  # 強平價已經在止損外
+            if (sym, sd) in self._topup_capped:
+                continue  # 上次已補到單次上限還不夠：不每小時一直補，等人處理（倉位改變、強平價回到止損外後才會再補）
             amount = max(0.01, math.ceil(abs(liq - target) * info["amt"] * 1.1 * 100 - 1e-9) / 100)
             cap = self.cfg.margin_topup_cap
             short = amount > cap
@@ -1195,6 +1199,7 @@ class LiveBroker:
             now_txt = f"（新強平價約 {new:.6g}）" if new else ""
             msg = f"{pair} {side_text}：強平價 {liq:.6g} 比止損 {stop:.6g} 近，已補逐倉保證金 {amount:.2f} U{now_txt}"
             if short:
+                self._topup_capped.add((sym, sd))
                 msg += f"；單次上限 {cap:g} U，強平價仍比止損近，請自行評估要不要再補"
             notify(msg)
 
