@@ -1,4 +1,4 @@
-"""幣安自動交易（實盤維加斯 4H + 2H，加上日線吞沒 1D）。要在美國以外、固定 IP 的主機上跑，安裝方法見 docs/binance_bot.md。
+"""幣安自動交易（實盤維加斯 4H + 2H，加上日線吞沒 1D、新幣做空）。要在美國以外、固定 IP 的主機上跑，安裝方法見 docs/binance_bot.md。
 
   python binance_trader.py --mode paper              # 紙上交易：不用金鑰，只記帳
   python binance_trader.py --mode testnet            # 測試網：要測試網的 BINANCE_API_KEY / BINANCE_API_SECRET
@@ -8,7 +8,7 @@
 --max-open 15（同時最多幾張）、--dd-half-r 20（回撤 20R 後風險減半）、--state-dir（狀態檔位置）、
 --no-stream（不開即時推送）、--poll-stream 300（推送正常時的輪詢間隔）、
 --min-adv 3e7（維加斯：近 30 天日均成交額低於 3,000 萬 U 的幣不做，0 = 不設）、
---no-engulf（關掉日線吞沒 engulf_1d，預設開）、--allow-neg-funding-short（維加斯空單在資金費率為負時照做；預設不做）、
+--no-engulf（關掉日線吞沒 engulf_1d，預設開）、--no-new-listing（關掉新幣做空 new_listing，預設開）、--allow-neg-funding-short（維加斯空單在資金費率為負時照做；預設不做）、
 --market-neg-funding-max 0.40（幣池四成以上的幣資金費率為負時，維加斯空單都不做；0 = 不設）、--engulf-min-adv 0（日線吞沒自己的成交額門檻，預設不設）、
 --fixed-coins（用固定的舊名單，不每月更新市值前 100 名）、--entry-wait 600（限價進場最多等幾秒）、--taker（進場和止盈改回市價）。
 預設（2026-11-17 起）：進場掛限價單在訊號收盤價、逾時沒成交的部分改市價；止盈掛限價單；止損仍是市價條件單。
@@ -119,6 +119,8 @@ def main(argv: list[str]) -> int:
                     help="不自動補逐倉保證金（預設：強平價比止損近時，補保證金把強平價推到止損外 1%%，每次最多 5 USDT）")
     ap.add_argument("--no-engulf", action="store_true",
                     help="關掉日線吞沒策略（engulf_1d，1D 限價單掛 3 天）；預設開（2026-11-23 起）")
+    ap.add_argument("--no-new-listing", action="store_true",
+                    help="關掉新幣做空策略（new_listing，上架滿 1 天做空、最多抱 7 天）；預設開（2026-12-23 起）")
     ap.add_argument("--engulf-min-adv", type=float, default=0.0,
                     help="日線吞沒的成交額門檻（近 30 天日均，USDT）；預設 0 = 不設。--min-adv 只管維加斯")
     ap.add_argument("--allow-neg-funding-short", action="store_true",
@@ -163,7 +165,7 @@ def main(argv: list[str]) -> int:
     cfg = Config(mode=a.mode, risk=a.risk, max_risk=a.max_risk, leverage=a.leverage, paper_equity=a.paper_equity,
                  rules=RiskRules(max_open=a.max_open, dd_half_r=a.dd_half_r), state_dir=a.state_dir,
                  poll=a.poll, poll_stream=a.poll_stream, min_adv=a.min_adv,
-                 engulf=not a.no_engulf, engulf_min_adv=a.engulf_min_adv,
+                 engulf=not a.no_engulf, engulf_min_adv=a.engulf_min_adv, new_listing=not a.no_new_listing,
                  skip_neg_funding_short=not a.allow_neg_funding_short,
                  market_neg_funding_max=a.market_neg_funding_max, entry_wait=a.entry_wait, auto_coins=not a.fixed_coins,
                  max_equity=max_equity, margin_topup=not a.no_margin_topup, maker_entry=not a.taker, maker_tp=not a.taker, scan_delay=(75.0 if a.mode == "paper" else 15.0) if a.scan_delay is None else a.scan_delay)

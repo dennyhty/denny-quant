@@ -77,8 +77,9 @@ def track(sig: Signal, candles: pd.DataFrame, fee: float = 0.0005, max_bars: int
     plan = getattr(sig, "exit", None) or {}
     limit = bool(plan.get("limit"))
     fill_bars = int(plan.get("fill_bars") or 0)
-    if limit and max_bars is None:
-        max_bars = plan.get("max_bars")  # 限價進場：成交後最多幾根（不含等成交的那幾根）
+    timed = limit  # 時間出場要等那根收完
+    if max_bars is None and plan.get("max_bars"):
+        max_bars, timed = plan["max_bars"], True  # 出場規則自帶的到期：成交後最多幾根（限價進場不含等成交的那幾根）
     res = TrackResult(status="PENDING" if limit else "OPEN", stop=sig.sl, be=be)
     portions = plan.get("portions") or PORTIONS
     trail = plan.get("trail") or 0.0
@@ -88,7 +89,7 @@ def track(sig: Signal, candles: pd.DataFrame, fee: float = 0.0005, max_bars: int
     announced = None  # 上次通知的追蹤止損價；移動超過 trail/6（約 0.5 ATR）才再通知，免得每根 K 線都推播
     # 只取訊號後最多 max_bars 根，轉成 list 逐根跑（iterrows 很慢，回測時會被呼叫上千次）
     start = int(candles["time"].searchsorted(sig.time, side="left"))
-    end = len(candles) if (max_bars is None or limit) else min(len(candles), start + max_bars)
+    end = len(candles) if (max_bars is None or timed) else min(len(candles), start + max_bars)
     times = candles["time"].iloc[start:end].tolist()
     highs = candles["high"].iloc[start:end].tolist()
     lows = candles["low"].iloc[start:end].tolist()
@@ -166,8 +167,8 @@ def track(sig: Signal, candles: pd.DataFrame, fee: float = 0.0005, max_bars: int
                 if d * (ts - (announced if announced is not None else be)) >= trail / 6:
                     announced = ts
                     res.events.append(Event("TRAIL_MOVED", t, ts, f"追蹤止損移到 {_fmt(ts)}"))
-        # 限價進場的時間出場：那根要已經收完（後面還有 K 線）才算，免得用還在跑的那根的價格平倉
-        if max_bars is not None and res.bars >= max_bars and (not limit or idx < n - 1):
+        # 時間出場：那根要已經收完（後面還有 K 線）才算，免得用還在跑的那根的價格平倉
+        if max_bars is not None and res.bars >= max_bars and (not timed or idx < n - 1):
             close_part(res.remaining, float(close))
             res.events.append(Event("TIMEOUT", t, float(close), f"超過 {max_bars} 根未結束，收盤平倉"))
             res.status = "CLOSED"

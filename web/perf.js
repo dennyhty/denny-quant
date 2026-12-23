@@ -22,7 +22,7 @@
   const STATUS_CLASS = { live: "st-live", observe: "st-observe", keep: "st-keep", pending: "st-pending", rejected: "st-rejected", info: "st-info" };
 
   let page = "signals";
-  let bt = null, bt2 = null, trader = null, research = null;
+  let bt = null, bt2 = null, bt3 = null, trader = null, research = null;
   let book = store("perf-book") || "4H+2H";
   let curveMode = store("perf-curve") || "simple";
   let mode = store("perf-mode") || null;
@@ -87,10 +87,11 @@
     const el = $id("perf-view");
     if (!bt || !trader) {
       el.innerHTML = `<div class="empty">讀取中…</div>`;
-      const [b, t, g] = await Promise.allSettled([getJson("perf/vegas_backtest.json"), getJson("data/trader.json"),
-        getJson("perf/engulf_backtest.json")]);
+      const [b, t, g, n] = await Promise.allSettled([getJson("perf/vegas_backtest.json"), getJson("data/trader.json"),
+        getJson("perf/engulf_backtest.json"), getJson("perf/new_listing_backtest.json")]);
       bt = b.status === "fulfilled" ? b.value : { error: b.reason?.message };
       bt2 = g.status === "fulfilled" ? g.value : { error: g.reason?.message };
+      bt3 = n.status === "fulfilled" ? n.value : { error: n.reason?.message };
       trader = t.status === "fulfilled" ? t.value : { books: {} };
       if (page !== "perf") return;
     }
@@ -98,13 +99,15 @@
     const hs = location.hash;
     el.innerHTML = `
       <div class="seg" id="perf-sec">
-        <a href="#perf" class="${hs === "#perf/bt" || hs === "#perf/bt-engulf" ? "" : "on"}">幣安自動交易</a>
+        <a href="#perf" class="${hs.startsWith("#perf/bt") ? "" : "on"}">幣安自動交易</a>
         <a href="#perf/bt" class="${hs === "#perf/bt" ? "on" : ""}">維加斯回測</a>
         <a href="#perf/bt-engulf" class="${hs === "#perf/bt-engulf" ? "on" : ""}">日線吞沒回測</a>
+        <a href="#perf/bt-new" class="${hs === "#perf/bt-new" ? "on" : ""}">新幣做空回測</a>
       </div>
       <div id="perf-body"></div>`;
     if (hs === "#perf/bt") renderBacktest($id("perf-body"), bt);
-    else if (hs === "#perf/bt-engulf") renderBacktest($id("perf-body"), bt2, true);
+    else if (hs === "#perf/bt-engulf") renderBacktest($id("perf-body"), bt2, "engulf");
+    else if (hs === "#perf/bt-new") renderBacktest($id("perf-body"), bt3, "new");
     else renderTrader($id("perf-body"));
   }
 
@@ -190,8 +193,8 @@
     }
   }
 
-  /** 非維加斯的單（日線吞沒）加一個策略標籤；舊紀錄沒有 strategy 欄，都是維加斯。 */
-  const STRAT_NAME = { engulf_1d: "日線吞沒" };
+  /** 非維加斯的單（日線吞沒、新幣做空）加一個策略標籤；舊紀錄沒有 strategy 欄，都是維加斯。 */
+  const STRAT_NAME = { engulf_1d: "日線吞沒", new_listing: "新幣做空" };
   const stratChip = (x) => (STRAT_NAME[x.strategy] ? ` <span class="chip tag-chip">${h(STRAT_NAME[x.strategy])}</span>` : "");
 
   function openTable(open) {
@@ -215,11 +218,17 @@
   }
 
   // 維加斯回測
-  function renderBacktest(el, data, engulf = false) {
+  function renderBacktest(el, data, kind = "vegas") {
+    const engulf = kind === "engulf", isNew = kind === "new";
     if (!data || data.error || !data.books) { el.innerHTML = `<div class="panel">回測資料讀不到：${h(data && data.error)}</div>`; return; }
-    const B = engulf ? data.books["1D"] : (data.books[book] || data.books["4H+2H"]);
+    const B = isNew ? data.books.new_listing : engulf ? data.books["1D"] : (data.books[book] || data.books["4H+2H"]);
     const m = B.metrics;
-    const head = engulf
+    const head = isNew
+      ? `<div class="row-between"><h3>新幣做空 <span class="chip tag-chip">實盤規則回測</span></h3></div>
+        <p class="muted">${m.start} ~ ${m.end}，${m.coins} 個新上架的加密幣（含後來下市的，不含美股、商品合約），每個幣只做一次。
+          每筆風險 ${(data.risk * 100).toFixed(2)}%，<b>已扣</b>手續費每邊 0.05%、滑價每邊 0.15% 和資金費率。規則：在幣安合約上架滿 1 天時做空，
+          止損 +30%、止盈 −30% 全部平倉，7 天都沒碰到就收盤平倉，1 倍槓桿。這是用現在的規則回頭算，不是實際成交。</p>`
+      : engulf
       ? `<div class="row-between"><h3>日線 EMA8/20 吞沒 <span class="chip tag-chip">實盤規則回測</span></h3></div>
         <p class="muted">${m.start} ~ ${m.end}，${m.coins} 個幣，幣安 USDT 永續（每月用上個月成交額前 100 名，含後來下市的幣）。
           每筆風險 ${(data.risk * 100).toFixed(2)}%，<b>已扣</b>手續費每邊 0.05%、滑價和資金費率。規則：日線 EMA8/20 5 根內剛交叉＋同向吞沒 K，
@@ -228,8 +237,13 @@
           <div class="seg small">${Object.keys(data.books).map((k) => `<button data-book="${k}" class="${k === book ? "on" : ""}">${k === "4H+2H" ? "4H+2H 實盤" : k}</button>`).join("")}</div></div>
         <p class="muted">${m.start} ~ ${m.end}，${m.coins} 個幣，幣安合約（上市前接現貨）。每筆風險 ${(data.risk * 100).toFixed(2)}%，
           含手續費每邊 0.05%，<b>沒算滑價和資金費率</b>。${data.skip_neg_funding_short ? "2026-12-01 起和實盤一樣：資金費率為負時不做空" + (data.market_neg_funding_max ? `，全市場 ${Math.round(data.market_neg_funding_max * 100)}% 以上的幣資金費率為負時也不做空` : "") + "。" : ""}這是用現在的規則回頭算，不是實際成交。</p>`;
-    const name = engulf ? "日線吞沒" : `維加斯 ${book}`;
-    const caveats = engulf ? `
+    const name = isNew ? "新幣做空" : engulf ? "日線吞沒" : `維加斯 ${book}`;
+    const caveats = isNew ? `
+        <li>原始版本（沒有止盈、抱 7 天）的 t 是 3.5，沒過驗證門檻 4.05。加了止盈是 4.6，但止盈是從 6 種裡挑出來的，不能算通過。</li>
+        <li>止盈比「只抱 7 天」每筆多 +0.025R，但差距的 t 只有 1.6，可能是運氣；2026 年加了止盈反而比較差。</li>
+        <li>新幣流動性差，暴漲時止損可能成交在 +30% 以外，單筆可能虧超過 1R。</li>
+        <li>大約三分之一的月份是虧的，每年筆數看幣安上架多少新幣。</li>`
+      : engulf ? `
         <li>這個策略沒有通過驗證門檻（嚴格 t 2.8，門檻 4.05），吞沒 K 本身也沒有明顯贏過「剛交叉後隨機進場」。</li>
         <li>2024 年以後每筆只剩約 +0.05R；多單幾乎不賺，主要靠空單。</li>
         <li>和維加斯的日報酬相關約 0.27，一起做有分散效果。詳見「策略研究」裡的日線吞沒報告。</li>`
@@ -265,19 +279,19 @@
         <div class="legend-row"><span style="--c:#d9b45a">${h(name)}</span>${curveMode === "compound" ? `<span style="--c:#6b7385">BTC 持有</span>` : ""}</div>
         <h3 class="mt">回撤（複利資金，已平倉）</h3>
         <div id="bt-dd" class="chart-box short"></div>
-        <p class="muted">這裡只看已平倉的單。把未平倉的浮動損益也算進去，回撤會再深幾個百分點${engulf ? "" : "（舊的「同幣只做一張」規則下，最深一次已平倉 −35.7%、含浮動約 −39%）"}。</p>
+        <p class="muted">這裡只看已平倉的單。把未平倉的浮動損益也算進去，回撤會再深幾個百分點${engulf || isNew ? "" : "（舊的「同幣只做一張」規則下，最深一次已平倉 −35.7%、含浮動約 −39%）"}。</p>
       </div>
       <div class="panel">
-        <h3>滾動期望值（最近 ${engulf ? 300 : 500} 筆的平均 R）</h3>
+        <h3>滾動期望值（最近 ${isNew ? 100 : engulf ? 300 : 500} 筆的平均 R）</h3>
         <div id="bt-roll" class="chart-box"></div>
-        <p class="muted">${engulf ? "低於 0 代表最近 300 筆（約 7 個月）是虧的。" : "低於 0 代表最近 500 筆（約 5 個月）是虧的。線越往下，優勢越弱；2026 年明顯變弱。"}</p>
+        <p class="muted">${isNew ? "低於 0 代表最近 100 筆（約 5 個月）是虧的。" : engulf ? "低於 0 代表最近 300 筆（約 7 個月）是虧的。" : "低於 0 代表最近 500 筆（約 5 個月）是虧的。線越往下，優勢越弱；2026 年明顯變弱。"}</p>
       </div>
       <div class="panel"><h3>各期間</h3>${recentTable(B.recent)}</div>
       <div class="panel"><h3>逐年</h3>${yearTable(B.yearly)}</div>
       <div class="panel"><h3>每月報酬（單利 %）</h3>${monthGrid(B.monthly)}</div>
       <div class="panel"><h3>多空、週期拆開</h3>${splitTable(B)}</div>
       <div class="panel"><h3>每筆 R 的分布</h3>${histSvg(B.histogram)}
-        <p class="muted">${engulf ? "−1R 附近是止損，0 附近多是 1R 平一半後保本出場，右邊是另一半等到 EMA20 跌回才出場的獲利，另有 60 天到期平倉。" : "−1R 附近是止損，0 附近是保本出場，右邊的長尾是追蹤止損抓到的大行情。勝率主要由出場規則決定。"}</p></div>
+        <p class="muted">${isNew ? "−1R 附近是止損，+1R 附近是止盈，中間是抱滿 7 天平倉。" : engulf ? "−1R 附近是止損，0 附近多是 1R 平一半後保本出場，右邊是另一半等到 EMA20 跌回才出場的獲利，另有 60 天到期平倉。" : "−1R 附近是止損，0 附近是保本出場，右邊的長尾是追蹤止損抓到的大行情。勝率主要由出場規則決定。"}</p></div>
       <div class="panel caveat"><h3>要打折看的地方</h3><ul>${caveats}
       </ul></div>`;
     el.querySelectorAll("[data-book]").forEach((x) => x.addEventListener("click", () => { book = x.dataset.book; store("perf-book", book); renderPerf(); }));
