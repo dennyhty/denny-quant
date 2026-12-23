@@ -82,3 +82,6 @@ Telegram 和網站的鈴鐺會收到「BTC/USDT 4H 做多訊號 @ 價格」。�
 （前 100 名但成交額 <3,000 萬 U，或市值 101–200 名）照實盤規則追蹤到結束。只存檔，不推播、不下單、不顯示在訊號頁。
 資料在網站的 `data/shadow/`：`ledger.json`（每筆結果）、`meta.json`、`summary.json`（各組筆數、勝率、平均 R，只扣手續費）。
 看結果：`python -m research.shadow_report`。回測對照見 reports/signals/report_adv_floating_20261126.md。
+
+`delist_shadow.py`（公告現貨下架後做空，沒有實盤）也在每次網站部署時更新，結果在 `data/shadow/delist.json`。
+規則與判定標準見 reports/signals/report_delist_strict_20261223.md。

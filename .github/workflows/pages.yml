@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, claude/project-thread-t012rc]
-    paths: ["web/**", "reports/**", "denny_quant/**", "signal_*.py", "shadow_snapshot.py", "new_listing_shadow.py", "stats/**", ".github/workflows/pages.yml"]
+    paths: ["web/**", "reports/**", "denny_quant/**", "signal_*.py", "shadow_snapshot.py", "new_listing_shadow.py", "delist_shadow.py", "stats/**", ".github/workflows/pages.yml"]
 
 permissions:
   contents: read
@@ -110,6 +110,21 @@ jobs:
             echo "新上架影子紀錄這次沒更新，沿用上一份"
             mkdir -p site/data/shadow
             [ -f nl_prev.json ] && cp nl_prev.json site/data/shadow/new_listing.json
+          fi
+          exit 0
+      # 公告現貨下架後做空的影子紀錄（delist_shadow.py，沒有實盤）。失敗就沿用上一份，不影響部署。
+      - name: 下架做空影子紀錄（只記錄不下單）
+        run: |
+          owner="${GITHUB_REPOSITORY%/*}"; repo="${GITHUB_REPOSITORY#*/}"
+          code=$(curl -sS --retry 3 --retry-delay 5 -H 'Cache-Control: no-cache' -o dl_prev.json -w '%{http_code}' \
+            "https://${owner}.github.io/${repo}/data/shadow/delist.json?t=$(date +%s)") || code="curl 失敗"
+          if [ "$code" = "404" ]; then rm -f dl_prev.json
+          elif [ "$code" != "200" ]; then echo "讀取 shadow/delist.json 失敗：HTTP $code"; exit 1; fi
+          args=""; [ -f dl_prev.json ] && args="--previous dl_prev.json"
+          if ! timeout 120 python delist_shadow.py --out site $args; then
+            echo "下架做空影子紀錄這次沒更新，沿用上一份"
+            mkdir -p site/data/shadow
+            [ -f dl_prev.json ] && cp dl_prev.json site/data/shadow/delist.json
           fi
           exit 0
       - uses: actions/upload-pages-artifact@v3
