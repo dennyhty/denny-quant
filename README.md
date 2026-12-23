@@ -33,7 +33,7 @@ pip install -r requirements.txt
 python signal_server.py            # 開 http://localhost:8000
 python signal_server.py --intervals 4H 2H 60M --keep-days 14   # 加看 1H、顯示 14 天內的訊號
 pip install -r requirements-dev.txt   # 跑測試前安裝（含 pytest、numba）
-python -m pytest                   # 測試
+bash scripts/check.sh              # 全部檢查（含測試，PR 前必跑）
 python signal_backtest.py          # 重跑回測，更新 stats/signal_stats.json（網頁上的勝率/期望值）
 ```
 
