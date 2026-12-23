@@ -1,4 +1,5 @@
-"""自動交易主程式：每根 2H / 4H（維加斯）和 1D（日線吞沒）收盤後找新訊號、開倉；平時管理已開的倉位。
+"""自動交易主程式：每根 2H / 4H（維加斯、新幣做空）和 1D（日線吞沒）收盤後找新訊號、開倉；平時管理已開的倉位。
+下架做空（signals/delist_short.py）不看收盤：每分鐘看一次幣安公告，現貨下架公告滿 5 分鐘就市價做空（poll_delist）。
 
 兩個策略（Denny 2026-11-23 起）：
 - vegas_trend：2H、4H，掛單在訊號收盤價、逾時改市價，止盈 1R/3R/5R（下面的規則）。
@@ -46,7 +47,7 @@ import pandas as pd
 
 from .. import indicators as ind
 from ..binance_history import binance_symbols
-from ..signals import get, new_listing
+from ..signals import delist_short, get, new_listing
 from ..signals.strategy import LONG, Signal
 from ..signals.tracker import breakeven, track
 from ..universe import TOP100, binance_perp_for, monthly_top
@@ -55,11 +56,13 @@ from .risk import RiskRules, can_open, risk_multiplier
 from .sizing import Filters, fmt, parse_filters, plan_size, split
 
 BAR = {"2H": pd.Timedelta(hours=2), "4H": pd.Timedelta(hours=4), "1D": pd.Timedelta(days=1)}
-VEGAS, ENGULF, NEW_LISTING = "vegas_trend", "engulf_1d", new_listing.NAME
+VEGAS, ENGULF, NEW_LISTING, DELIST = "vegas_trend", "engulf_1d", new_listing.NAME, delist_short.NAME
 # 要掃描的（策略, 週期），同一個時間點多個都有訊號時照這個順序（2H 先做）
 SLOTS = ((VEGAS, "2H"), (VEGAS, "4H"), (ENGULF, "1D"), (NEW_LISTING, new_listing.INTERVAL))
-STRATEGY_TEXT = {ENGULF: "日線吞沒", NEW_LISTING: "新幣做空"}  # 推播文字裡取代週期的名稱；維加斯沒列，照舊顯示 2H / 4H
+STRATEGY_TEXT = {ENGULF: "日線吞沒", NEW_LISTING: "新幣做空", DELIST: "下架做空"}  # 推播文字裡取代週期的名稱；維加斯沒列，照舊顯示 2H / 4H
 NEW_LISTING_LATE = 1800.0  # 新幣做空：收盤後超過幾秒才掃到（程式剛重啟、斷線）就不追，回測是收盤當下進場
+DELIST_POLL = 60.0           # 下架做空：多久看一次幣安公告（秒）；公告滿 5 分鐘那一刻另外會準時醒來
+DELIST_REFRESH = 600.0       # 下架做空：持倉期間多久重查一次合約結算時間（秒）
 KLINE_LIMIT = 1500  # 幣安單次 K 線上限；持倉沒有時間上限，抓的根數要夠涵蓋持倉期間
 LABEL = {"paper": "幣安紙上交易", "testnet": "幣安測試網", "live": "幣安實盤"}
 AUDIT_EVERY = 3600.0  # 多久比對一次交易所倉位和程式記錄（秒）；一次只用一個 positions 請求
@@ -100,6 +103,9 @@ class Config:
     engulf_min_adv: float = 0.0
     # 新幣做空（signals/new_listing.py）：不看幣池、成交額、資金費率。binance_trader.py 預設開，--no-new-listing 關掉
     new_listing: bool = False
+    # 下架做空（signals/delist_short.py）：看幣安公告，不看 K 線、幣池、成交額、資金費率。binance_trader.py 在測試網和實盤預設開，
+    # --no-delist-short 關掉；紙上交易不做（用 delist_shadow.py 的影子紀錄）
+    delist_short: bool = False
     # 維加斯空單：最近一次已結算的資金費率為負就不做（空單擁擠、容易被軋）。
     # 研究（report_funding_rs_20261201.md，事後發現）：負費率空單約 +0.01R、其他空單約 +0.33R，t -4.9；
     # 2026-12-01 Denny 決定實盤直接加。binance_trader.py 預設開，--allow-neg-funding-short 關掉。查不到費率照做
@@ -151,6 +157,12 @@ def pos_id(sig: Signal) -> str:
     """持倉 id。維加斯維持舊格式（舊狀態檔的單照樣對得上），其他策略後面加策略名，不會和維加斯撞。"""
     base = f"{sig.symbol}|{sig.interval}|{sig.side}|{int(sig.time.timestamp())}"
     return base if sig.strategy == VEGAS else f"{base}|{sig.strategy}"
+
+
+def _portions(sig: Signal) -> tuple:
+    """每個止盈平多少。沒寫是維加斯的 1/4 × 3；空的清單 = 沒有止盈（下架做空）。"""
+    p = sig.exit.get("portions")
+    return (0.25, 0.25, 0.25) if p is None else tuple(p)
 
 
 def signal_from(d: dict) -> Signal:
@@ -209,6 +221,8 @@ class Store:
         self.leverage: dict[str, int] = data.get("leverage", {})
         # 資金費率過濾掉的單（id -> {kind, text, time}）：網站拿去在訊號上標「資金費率過濾・實盤不做」，只留最近 300 筆
         self.skipped: dict[str, dict] = data.get("skipped", {})
+        # 下架做空：since = 第一次啟動的時間（更早的公告不做），seen = 處理過的幣 -> 公告時間（每個幣只做一次，下單前就先記）
+        self.delist: dict = data.get("delist") or {}
         self.pool: list[str] = data.get("pool", [])  # 實盤掃描的幣（網站拿去標「不在實盤幣池」）
 
     def backups(self) -> list[Path]:
@@ -233,7 +247,7 @@ class Store:
     def save(self) -> None:
         text = json.dumps({"positions": self.positions, "ledger": self.ledger,
                            "processed": self.processed, "setup": self.setup,
-                           "leverage": self.leverage, "skipped": self.skipped, "pool": self.pool}, ensure_ascii=False, indent=1)
+                           "leverage": self.leverage, "skipped": self.skipped, "delist": self.delist, "pool": self.pool}, ensure_ascii=False, indent=1)
         if text == self._last:  # 每分鐘每張單都存一次，沒變就不必重寫
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -347,7 +361,7 @@ def _side_text(side: str) -> str:
 
 class Trader:
     def __init__(self, cfg: Config, data: BinanceFutures, broker, notify: Notifier, filters: dict[str, Filters],
-                 stream=None):
+                 stream=None, announcements=None):
         self.cfg = cfg
         self.stream = stream      # 帳戶推播（stream.UserStream）：只用來叫醒主迴圈；None = 只輪詢
         self.data = data          # 行情（正式站）
@@ -369,6 +383,11 @@ class Trader:
         self._stream_out = Outage("即時推送", notify)
         self._manage_out = Outage("無法管理持倉", notify)
         self._loop_out = Outage("主迴圈無法正常執行", notify)
+        self.announcements = announcements or (delist_short.Feed() if cfg.delist_short else None)
+        self._delist_out = Outage("讀不到或看不懂幣安下架公告，下架做空暫停開新倉（已開的倉位照常管理）", notify)
+        self._delist_next = 0.0     # 下一次看公告的時間（Unix 秒）
+        self._delist_refresh = 0.0  # 上次重查合約結算時間
+        self._delist_ready = False  # 啟動後成功讀過公告（印一行紀錄用）
         self.last_loop: float | None = None
         self.last_manage_ok: float | None = None
         off = {n for n, on in ((ENGULF, cfg.engulf), (NEW_LISTING, cfg.new_listing)) if not on}
@@ -542,6 +561,125 @@ class Trader:
                 self.notify(f"{_pair(sig.symbol)} 新幣做空，不做：{LABEL.get(self.cfg.mode, self.cfg.mode)}沒有這個合約")
         return out
 
+    # ---------- 下架做空 ----------
+    def poll_delist(self) -> None:
+        """看一次幣安公告（idle 等待時約每分鐘一次，不必等整輪持倉管理）。任何錯誤都不影響其他策略；
+        讀不到、格式變了就不開倉，超過 10 分鐘推播警報。"""
+        t = self._clock()
+        self._delist_next = t + DELIST_POLL
+        try:
+            self._delist_scan(int(t * 1000))
+        except Exception as e:
+            print(time.strftime("%Y-%m-%d %H:%M:%S"), f"下架公告這次沒處理完，稍後再試：{e}", flush=True)
+            self._delist_out.fail(str(e), self._clock())
+        else:
+            self._delist_out.ok(self._clock())
+
+    def _delist_scan(self, now: int) -> None:
+        book = self.store.delist
+        arts = self.announcements.articles(now)
+        if not self._delist_ready:
+            self._delist_ready = True
+            print(time.strftime("%Y-%m-%d %H:%M:%S"), f"下架公告讀取正常：{len(arts)} 則，最新一則 "
+                  f"{pd.Timestamp(max(a['release'] for a in arts), unit='ms'):%Y-%m-%d %H:%M} UTC", flush=True)
+        if "since" not in book:  # 第一次啟動：在這之前的公告一律不做
+            book.update({"since": now, "seen": {}, "done": []})
+            self.store.save()
+        error = None
+        for a in sorted(arts, key=lambda a: a["release"]):
+            if a["release"] <= book["since"] or a["code"] in book["done"]:
+                continue
+            coins = delist_short.strict_coins(a["title"])
+            if coins == []:  # 合約、槓桿、交易對之類的公告
+                continue
+            due = a["release"] + delist_short.DELAY
+            if coins and now < due:
+                self._delist_next = min(self._delist_next, due / 1000)
+                continue
+            try:
+                self._delist_notice(a, coins, arts, now)
+            except Exception as e:  # 還沒記成處理過：下一次再試，直到超過 60 分鐘；其他公告照常處理
+                error = error or e
+        if error:
+            raise error
+
+    def _delist_notice(self, a: dict, coins: list[str] | None, arts: list[dict], now: int) -> None:
+        """處理一則滿 5 分鐘的現貨下架公告。所有查詢都成功才記成處理過，記完才下單：重啟或出錯都不會重複開倉。"""
+        ds, book = delist_short, self.store.delist
+        head = f"幣安公告下架（{a['title'][:80]}）"
+
+        def done(text: str = "") -> None:
+            book["done"] = (book["done"] + [a["code"]])[-200:]
+            self.store.save()
+            if text:
+                self.notify(f"{head}：{text}")
+
+        if coins is None:
+            return done("標題格式沒見過，下架做空不猜是哪個幣、不開倉，請自己看一下公告")
+        late = now - a["release"]
+        if late > ds.LATE:
+            return done(f"公告後 {late / ds.MIN:.0f} 分鐘才處理到，不追")
+        body = self.announcements.body(a["code"])
+        why = ds.body_problem(coins, body)
+        if why:
+            return done(f"{why}，和預期的格式不同，下架做空不開倉，請自己看一下公告")
+        if ds.is_swap(body):
+            return done("公告支援換幣／改名，照規則不做")
+        # 30 天內合約已先公告下架的幣不做（和回測一樣；這種合約多半也禁止開新倉）
+        prior = " ".join(self.announcements.body(b["code"]) for b in arts
+                         if ds.is_futures_delist(b["title"]) and 0 < a["release"] - b["release"] < ds.PRIOR)
+        info = {s["symbol"]: s for s in self.data.exchange_info()["symbols"]}
+        client = getattr(self.broker, "client", None) or self.data
+        venue_info = info if client is self.data else {s["symbol"]: s for s in client.exchange_info()["symbols"]}
+        filters = parse_filters({"symbols": list(venue_info.values())})
+        settle = ds.times(ds.SETTLE, body)
+        ban = min(ds.times(ds.NO_OPEN, body), default=None)
+        plans, skips = [], []
+        for c in coins:
+            sym = ds.perp(c, info)
+            if not sym:
+                skips.append(f"{c} 沒有交易中的合約")
+            elif sym in book["seen"]:
+                skips.append(f"{c} 已經處理過")
+            elif re.search(rf"\b{sym}\b", prior):
+                skips.append(f"{c} 合約 30 天內已先公告下架")
+            elif sym not in filters:
+                skips.append(f"{c} 在{LABEL.get(self.cfg.mode, self.cfg.mode)}沒有這個合約")
+            elif ban is not None and now >= ban:
+                skips.append(f"{c} 合約已禁止開新倉")
+            else:
+                exit_at = ds.exit_time(now, [info[sym].get("deliveryDate"), venue_info[sym].get("deliveryDate"), *settle])
+                if exit_at - now < ds.HOUR:
+                    skips.append(f"{c} 合約太快結算")
+                else:
+                    plans.append(ds.signal(sym, self.data.price(sym), a["release"], now, exit_at))
+        for sig in plans:
+            book["seen"][sig.symbol] = a["release"]
+        done(f"做空 {'、'.join(_pair(s.symbol) for s in plans) or '無'}" + (f"；不做：{'；'.join(skips)}" if skips else ""))
+        self.filters.update({s.symbol: filters[s.symbol] for s in plans})
+        for sig in plans:
+            try:
+                self.try_open(sig)
+            except Exception as e:  # 已經記成處理過，不會重試：一定要讓人知道
+                self.notify(f"{_pair(sig.symbol)} 下架做空開倉流程出錯，不會重試，請到幣安確認有沒有倉位：{e}")
+
+    def step_delist_exits(self, now: pd.Timestamp) -> None:
+        """下架做空的持倉：定期重查合約結算時間（公告後才排定或提前都可能），平倉時間只會往前改、不會往後延。"""
+        held = [p for p in self.store.positions.values() if p.get("strategy") == DELIST]
+        t = self._clock()
+        if not held or t - self._delist_refresh < DELIST_REFRESH:
+            return
+        client = getattr(self.broker, "client", None) or self.data
+        info = {s["symbol"]: s for s in client.exchange_info()["symbols"]}
+        self._delist_refresh = t
+        for p in held:
+            exit_at = delist_short.exit_time(p["opened"], [(info.get(p["symbol"]) or {}).get("deliveryDate")])
+            if exit_at < p.get("exit_at", 1 << 62):
+                p["exit_at"] = exit_at
+                self.notify(f"{_pair(p['symbol'])} {_pslot(p)}：合約結算時間有變，最晚平倉時間改成 "
+                            f"{time.strftime('%m-%d %H:%M', time.gmtime(exit_at / 1000))} UTC")
+        self.store.save()
+
     def blocked(self, sig: Signal) -> str:
         for p in self.store.positions.values():
             if p["symbol"] != sig.symbol:
@@ -592,7 +730,7 @@ class Trader:
         reason = self.blocked(sig)
         kind = "dup" if reason else ""
         adv = (sig.info or {}).get("adv_usdt")
-        min_adv = {ENGULF: self.cfg.engulf_min_adv, NEW_LISTING: 0.0}.get(sig.strategy, self.cfg.min_adv)
+        min_adv = {ENGULF: self.cfg.engulf_min_adv, NEW_LISTING: 0.0, DELIST: 0.0}.get(sig.strategy, self.cfg.min_adv)
         if not reason and min_adv > 0 and adv is not None and adv < min_adv:
             reason = f"近 30 天日均成交額 {adv / 1e4:,.0f} 萬 U，低於門檻 {min_adv / 1e4:,.0f} 萬 U"
             kind = "adv"
@@ -629,10 +767,10 @@ class Trader:
             self.notify(f"{head}，不做：讀不到帳戶餘額（{e}）")
             return
         f = self.filters[sig.symbol]
-        if sig.strategy == NEW_LISTING:  # 倉位約 5 U，剛好在最小名目金額：留 5%，收盤到下單之間跌一點才不會被拒（-4164）
+        if sig.strategy in (NEW_LISTING, DELIST):  # 倉位約 5 U，剛好在最小名目金額：留 5%，收盤到下單之間跌一點才不會被拒（-4164）
             f = replace(f, min_notional=f.min_notional * 1.05)
         size, why = plan_size(equity, self.cfg.risk * mult, sig.price, sig.sl, f,
-                              tuple(sig.exit.get("portions") or (0.25, 0.25, 0.25)), self.cfg.max_risk)
+                              _portions(sig), self.cfg.max_risk)
         if size is None:
             self._mark_skip(sig, "size", why)
             self.notify(f"{head}，不做：{why}")
@@ -662,8 +800,10 @@ class Trader:
             self.notify(f"{head}，已掛限價單 {p['qty']} @ {p['price']:.6g}，"
                         f"{self.cfg.entry_wait / 60:.0f} 分鐘內沒成交完的部分改市價{extra}")
         else:
-            self.notify(f"{head}，已開倉 {pos['qty']} @ {pos['entry']:.6g}，止損 {pos['stop']:.6g}，"
-                        f"TP {' / '.join(f'{t:.6g}' for t in pos['tps'])}{extra}")
+            tps = f"TP {' / '.join(f'{t:.6g}' for t in pos['tps'])}" if pos["tps"] else "沒有止盈"
+            if sig.strategy == DELIST and pos.get("exit_at"):
+                tps += f"，最晚 {time.strftime('%m-%d %H:%M', time.gmtime(pos['exit_at'] / 1000))} UTC 平倉"
+            self.notify(f"{head}，已開倉 {pos['qty']} @ {pos['entry']:.6g}，止損 {pos['stop']:.6g}，{tps}{extra}")
         if pos.get("warn"):  # 例如槓桿調不下來
             self.notify(f"{_pair(pos['symbol'])} {_pslot(pos)}：{pos.pop('warn')}")
             self.store.save()
@@ -782,7 +922,8 @@ class Trader:
         # 收盤後等一下再抓 K 線，幣安的最後一根才會是完整的
         if (now - bar_close(now, "2H")) >= pd.Timedelta(seconds=self.cfg.scan_delay):
             steps.append(("掃描", self.step_entries))
-        steps += [("持倉管理", self.step_manage), ("倉位比對", self.step_audit)]
+        # 平倉時間要在持倉管理之前更新，這輪就會照新的時間平倉
+        steps += [("合約結算時間", self.step_delist_exits), ("持倉管理", self.step_manage), ("倉位比對", self.step_audit)]
         errors = []
         for name, fn in steps:
             try:
@@ -837,7 +978,13 @@ class Trader:
             deadline = min(started + (self.cfg.poll_stream if healthy else poll), self.next_scan(now))
             if now >= deadline:
                 return "poll"
-            if self._wait(wake, min(deadline - now, HEALTH_CHECK)):
+            wait = min(deadline - now, HEALTH_CHECK)
+            if self.cfg.delist_short:
+                if now >= self._delist_next:  # 看公告不必跑整輪；跑完回來重算時間
+                    self.poll_delist()
+                    continue
+                wait = min(wait, self._delist_next - now)
+            if self._wait(wake, wait):
                 break
         # 一批事件（例如止盈成交帶出好幾個事件）只跑一輪；離上一輪太近就等到滿 STREAM_GAP 秒
         self._sleep(max(DEBOUNCE, self._last_pass + STREAM_GAP - self._clock()))
@@ -945,7 +1092,7 @@ def client_tag(sig: Signal) -> str:
     name = sig.symbol
     if not re.fullmatch(r"[A-Za-z0-9]+", name) or len(name) > 14:
         name = hashlib.md5(sig.symbol.encode()).hexdigest()[:10]
-    return f"{ {VEGAS: 'v', NEW_LISTING: 'n'}.get(sig.strategy, 'g')}{sig.interval}{int(sig.time.timestamp())}{sig.side[0]}{name}"
+    return f"{ {VEGAS: 'v', NEW_LISTING: 'n', DELIST: 'd'}.get(sig.strategy, 'g')}{sig.interval}{int(sig.time.timestamp())}{sig.side[0]}{name}"
 
 
 class EntryUnknown(RuntimeError):
@@ -1364,7 +1511,7 @@ class LiveBroker:
         stop = entry - d * risk
         tps = [entry + d * k * risk for k in r_mult]
         steps = int(round(qty / f.step))
-        portions = tuple(sig.exit.get("portions") or (0.25, 0.25, 0.25))
+        portions = _portions(sig)
         pos.update({"qty": fmt(qty, f.step), "qty_f": qty, "remaining": qty, "fills": [],
                     "slices": [k * f.step for k in split(steps, portions)], "entry": entry, "stop": stop, "tps": tps,
                     "be": breakeven(Signal(sig.symbol, sig.interval, sig.side, sig.time, entry, stop, tps, ""),
@@ -1373,7 +1520,9 @@ class LiveBroker:
                     "risk_usdt": qty * risk,
                     "entry_orders": [x for x in order_ids if x is not None]})
         pos["entry_order"] = pos["entry_orders"][0] if pos["entry_orders"] else None
-        if sig.exit.get("max_bars"):
+        if sig.exit.get("exit_at"):  # 下架做空：訊號直接給平倉時間（之後 step_delist_exits 只會往前改）
+            pos["exit_at"] = int(sig.exit["exit_at"])
+        elif sig.exit.get("max_bars"):
             # 成交那根日線之後第 max_bars 根收盤（= 成交日 + max_bars + 1 天的 00:00 UTC）還沒出場就市價平倉，和研究的 60 根一樣
             bar_ms = int(sig.exit.get("bar_ms") or 86_400_000)
             n = int(sig.exit["max_bars"])
@@ -1473,7 +1622,7 @@ class LiveBroker:
                 print(f"{pos['symbol']} 限價進場剩下的改市價失敗，用已成交的 {done:g} 繼續: {e}", flush=True)
         total = done + float((chase or {}).get("executedQty") or 0)
         steps = int(round(total / pos["step"]))
-        portions = tuple(sig.exit.get("portions") or (0.25, 0.25, 0.25))
+        portions = _portions(sig)
         if steps < len(portions) + 1:  # 數量太少分不出三個止盈和最後追蹤的部分：平掉不做
             if total > pos["step"] / 2:
                 self.client.market_order(pos["symbol"], pos["close_side"], pos["side"], fmt(total, pos["step"]),
@@ -1793,7 +1942,8 @@ class LiveBroker:
             # 時間出場（日線吞沒，成交後 60 根日線）：先撤止損、止盈（同幣同向還有別張單時，留著會平到它），再市價平掉剩下的
             self._cancel_orders(pos)
             self._close_rest(pos, "z")
-            notify(f"{name}：持倉已滿 {pos['signal']['exit'].get('max_bars', '')} 根 K 線，已市價平倉")
+            ex = pos["signal"]["exit"]
+            notify(f"{name}：{ex.get('exit_text') or '持倉已滿 %s 根 K 線' % ex.get('max_bars', '')}，已市價平倉")
             return self.finish(pos)
         if self._ema_exit_due(pos, now):
             # W2：TP1 之後日線收盤跌回（空單漲回）EMA20：先撤止損（沒有止盈單可撤），再市價平掉剩下的

@@ -18,28 +18,11 @@ import sys
 import time
 from pathlib import Path
 
+from denny_quant.signals.delist_short import (  # 規則和實盤共用同一份
+    CMS, DELAY, HOLD, HOUR, MIN, STOP, coins, is_futures_delist, is_swap, perp, plain)
+
 START = 1_798_070_400_000  # 2026-12-24 00:00 UTC
-MIN, HOUR, HOLD = 60_000, 3_600_000, 7 * 86_400_000
-DELAY, STOP = 5 * MIN, 0.30
 FEE, SLIP_IN, SLIP_OUT, SLIP_STOP = 0.0010, 0.0050, 0.0025, 0.0100
-CMS = "/bapi/composite/v1/public/cms/article"
-TITLE, SKIP = r"Binance (?:Will Delist|Announced the First)", r"Margin Pairs|Options|UAH"
-
-
-def coins(title: str) -> list[str]:
-    """現貨下架公告標題裡的幣；不是這類公告回傳 []。"""
-    if not re.match(TITLE, title) or re.search(SKIP, title):
-        return []
-    return re.findall(r"\b[A-Z0-9]{1,10}\b", title.split("Delist", 1)[1].split(" on 20")[0])
-
-
-def perp(coin: str, info: dict[str, dict]) -> str | None:
-    """幣 -> 正在交易的加密幣 USDT 永續（有的合約名稱帶 1000）。"""
-    for s in (coin + "USDT", "1000" + coin + "USDT"):
-        x = info.get(s)
-        if x and x.get("contractType") == "PERPETUAL" and x.get("underlyingType") == "COIN" and x.get("status") == "TRADING":
-            return s
-    return None
 
 
 def track(e: dict, rows: list[list], delivery: int, now: int) -> dict:
@@ -78,10 +61,8 @@ def summarize(trades: list[dict]) -> dict:
 
 
 def article(api, code: str) -> str:
-    """公告純文字（內文是巢狀 JSON，取出 text 節點；不是的話去掉 HTML 標籤）。"""
-    raw = api._get(CMS + "/detail/query", {"articleCode": code})["data"].get("body") or ""
-    texts = re.findall(r'"text"\s*:\s*"((?:[^"\\]|\\.)*)"', raw)
-    return " ".join(texts) if texts else re.sub(r"<[^>]+>", " ", raw)
+    """公告純文字。"""
+    return plain(api._get(CMS + "/detail/query", {"articleCode": code})["data"].get("body") or "")
 
 
 def new_events(api, info: dict[str, dict], seen: set[str], now: int) -> list[dict]:
@@ -96,10 +77,10 @@ def new_events(api, info: dict[str, dict], seen: set[str], now: int) -> list[dic
             continue
         body = article(api, a["code"])
         # 30 天內已先公告合約下架的：新公告多半一發布就禁止開新倉，而且不是第一次公告，照規則不算
-        prior = " ".join(article(api, b["code"]) for b in cat[0]["articles"] if "Futures" in b["title"]
-                         and re.search("delist", b["title"], re.I) and 0 < a["releaseDate"] - b["releaseDate"] < 30 * 24 * HOUR)
+        prior = " ".join(article(api, b["code"]) for b in cat[0]["articles"] if is_futures_delist(b["title"])
+                         and 0 < a["releaseDate"] - b["releaseDate"] < 30 * 24 * HOUR)
         syms = [s for s in syms if not re.search(rf"\b{s}\b", prior)]
-        swap = bool(re.search(r"support the .{0,80}(?:swap|rebrand|migrat|redenom)", re.sub(r"not\W+support", "", body, flags=re.I), re.I))
+        swap = is_swap(body)
         out += [{"id": f"{s}|{a['releaseDate']}", "symbol": s, "release": a["releaseDate"], "title": a["title"], "code": a["code"],
                  "swap": swap, "first_seen": now, "status": "PENDING"} for s in syms]
     return out
