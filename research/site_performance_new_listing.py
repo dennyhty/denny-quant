@@ -4,7 +4,7 @@ python -m research.new_listing_tp                    # 先產生 output/new_list
 python -m research.site_performance_new_listing
 
 規則 = 實盤（denny_quant/signals/new_listing.py）：上架滿 1 天做空、止損 +30%、止盈 −30%、最多抱 7 天。R 已扣手續費、滑價、資金費率；
-每筆 0.25% 風險（和其他策略的回測頁一樣，方便比較）；損益記在出場那天。
+每筆 0.3% 風險（和其他策略的回測頁一樣，方便比較）；損益記在出場那天。
 """
 
 from __future__ import annotations

@@ -258,7 +258,7 @@
         ${head}
         ${tiles([
           ["年化（複利 CAGR）", sgn(m.cagr_pct, 1, "%"), cls(m.cagr_pct)],
-          ["年化（單利）", sgn(m.simple_per_year_pct, 1, "%"), cls(m.simple_per_year_pct), "每筆都用起始資金的 0.25%"],
+          ["年化（單利）", sgn(m.simple_per_year_pct, 1, "%"), cls(m.simple_per_year_pct), "每筆都用起始資金的 0.3%"],
           ["最大回撤", `${num(m.max_dd_pct, 1)}%`, "down", `已平倉；${num(m.max_dd_r, 0)}R`],
           ["Sharpe", num(m.sharpe), "", "日報酬 × √365"],
           ["Sortino", num(m.sortino)],
