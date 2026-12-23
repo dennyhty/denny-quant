@@ -21,6 +21,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -30,5 +32,17 @@ jobs:
       - name: 安裝相依套件
         run: pip install -r requirements-dev.txt
 
-      - name: 執行測試
-        run: python -m pytest -q
+      - name: 執行檢查（和本機、雲端串同一支）
+        run: bash scripts/check.sh
+
+      # 為什麼只警告不擋：改交易程式不一定是改策略（修 bug 就不用更新回測），
+      # 但改策略時網站回測必須同一個 PR 更新（Denny 2026-12-01 規則），這裡提醒。
+      - name: 提醒：策略檔有改但網站回測沒更新
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch -q origin "${{ github.base_ref }}"
+          changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          if echo "$changed" | grep -qE '^(denny_quant/(signals|trader)|binance_trader\.py)' \
+             && ! echo "$changed" | grep -q '^web/perf/'; then
+            echo "::warning::策略或交易程式有改，但 web/perf 沒更新。若是策略變更，請依規則同 PR 更新網站回測。"
+          fi
