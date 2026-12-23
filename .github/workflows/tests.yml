@@ -39,10 +39,12 @@ jobs:
       # 但改策略時網站回測必須同一個 PR 更新（Denny 2026-12-01 規則），這裡提醒。
       - name: 提醒：策略檔有改但網站回測沒更新
         if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
         run: |
-          git fetch -q origin "${{ github.base_ref }}"
-          changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          git fetch -q origin "$BASE"
+          changed=$(git diff --name-only "origin/$BASE...HEAD")
           if echo "$changed" | grep -qE '^(denny_quant/(signals|trader)|binance_trader\.py)' \
-             && ! echo "$changed" | grep -q '^web/perf/'; then
+             && ! echo "$changed" | grep -qE '^web/perf/(summary|.*_backtest)\.json'; then
             echo "::warning::策略或交易程式有改，但 web/perf 沒更新。若是策略變更，請依規則同 PR 更新網站回測。"
           fi
