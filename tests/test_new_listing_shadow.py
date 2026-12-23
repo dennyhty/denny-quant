@@ -20,15 +20,21 @@ def test_waits_one_day_and_ignores_unfinished_bar():
 
 
 def test_time_exit_after_seven_days():
-    e = n.result(n.track("A", bars([100] * 47 + [70] + [50] * 5), NOW), [])
-    assert e["status"] == "CLOSED" and e["reason"] == "time" and e["exit"] == 70
+    e = n.result(n.track("A", bars([100] * 47 + [80] + [50] * 5), NOW), [])
+    assert e["status"] == "CLOSED" and e["reason"] == "time" and e["exit"] == 80
     assert e["exit_time"] - e["entry_time"] == 7 * 86_400_000
-    assert e["r"] == pytest.approx((0.30 - n.COST) / 0.30)
+    assert e["r"] == pytest.approx((0.20 - n.COST) / 0.30)
 
 
 def test_stop_and_gap():
     assert n.track("A", bars([100] * 50, highs={10: 131}), NOW)["exit"] == 130
     assert n.track("A", bars([100] * 50, highs={10: 150}, opens={10: 145}), NOW)["exit"] == 145
+
+
+def test_take_profit_and_stop_first_in_same_bar():
+    e = n.track("A", bars([100] * 10 + [65] * 40), NOW)
+    assert (e["exit"], e["reason"]) == (70, "tp")
+    assert n.track("A", bars([100] * 10 + [65] * 40, highs={10: 131}), NOW)["reason"] == "stop"
 
 
 def test_entry_before_start_not_recorded():

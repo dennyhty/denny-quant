@@ -97,7 +97,7 @@ jobs:
             for f in state ledger meta summary; do [ -f "shadow_prev_$f.json" ] && cp "shadow_prev_$f.json" "site/data/shadow/$f.json"; done
           fi
           exit 0
-      # 新上架合約滿 1 天做空、抱 7 天的影子紀錄（new_listing_shadow.py）。失敗就沿用上一份，不影響部署。
+      # 新幣做空的影子紀錄，和實盤同一套規則、用來對照成交（new_listing_shadow.py）。失敗就沿用上一份，不影響部署。
       - name: 新上架影子紀錄（只記錄不下單）
         run: |
           owner="${GITHUB_REPOSITORY%/*}"; repo="${GITHUB_REPOSITORY#*/}"

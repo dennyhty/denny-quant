@@ -1,7 +1,7 @@
 """新上架合約做空的影子紀錄（只記錄，不下單、不推播）：python new_listing_shadow.py --out site
 
-規則和 research/new_listing.py 的「滿 1 天、抱 7 天」相同：上架後第 6 根 4H K 線收盤做空，止損 +30%（最高價碰到，
-跳空用開盤價），滿 42 根 4H 收盤出場。R = 30%；扣手續費、滑價每邊 0.15%、實際資金費率（抓不到時 funding=null，r 不含資金費）。
+規則和實盤「新幣做空」（denny_quant/signals/new_listing.py）相同，用真實 K 線和估計成本記，拿來對照實盤的成交：
+上架後第 6 根 4H K 線收盤做空，止損 +30%（最高價碰到，跳空用開盤價）、止盈 −30%（同一根都碰到算止損），滿 42 根 4H 收盤出場。R = 30%；扣手續費、滑價每邊 0.15%、實際資金費率（抓不到時 funding=null，r 不含資金費）。
 只記 START 之後的進場，不補舊單。只收加密幣（exchangeInfo 的 underlyingType = COIN），排除美股、ETF、商品。
 每次都從 K 線重算未結束的單，中間漏跑幾次也不影響結果。
 
@@ -16,18 +16,16 @@ import sys
 import time
 from pathlib import Path
 
+from denny_quant.signals.new_listing import BAR_MS as BAR, HOLD, STOP, TP, WAIT, is_new_coin
+
 START = 1_798_070_400_000  # 2026-12-24 00:00 UTC
-BAR = 4 * 3_600_000
-WAIT, HOLD, STOP = 6, 42, 0.30
 COST = 0.0010 + 2 * 0.0015
 
 
 def new_coins(symbols: list[dict], now: int) -> dict[str, int]:
     """還在觀察期內的新加密幣永續：代號 → 上架時間。"""
     oldest = now - (WAIT + HOLD + 12) * BAR  # 多留 2 天，中間漏跑也補得到
-    return {s["symbol"]: int(s["onboardDate"]) for s in symbols
-            if s.get("contractType") == "PERPETUAL" and s.get("quoteAsset") == "USDT" and s.get("underlyingType") == "COIN"
-            and s.get("status") == "TRADING" and oldest <= int(s.get("onboardDate") or 0) <= now}
+    return {s["symbol"]: int(s["onboardDate"]) for s in symbols if is_new_coin(s, oldest, now)}
 
 
 def track(symbol: str, rows: list[list], now: int) -> dict | None:
@@ -36,11 +34,13 @@ def track(symbol: str, rows: list[list], now: int) -> dict | None:
     if len(bars) < WAIT or bars[WAIT - 1][0] + BAR < START:
         return None
     t0, entry = bars[WAIT - 1][0] + BAR, bars[WAIT - 1][4]
-    e = {"id": f"{symbol}|{t0}", "symbol": symbol, "entry_time": t0, "entry": entry, "stop": entry * (1 + STOP)}
+    e = {"id": f"{symbol}|{t0}", "symbol": symbol, "entry_time": t0, "entry": entry, "stop": entry * (1 + STOP), "tp": entry * (1 - TP)}
     held = bars[WAIT:WAIT + HOLD]
-    for i, (t, o, h, _, c) in enumerate(held, 1):
+    for i, (t, o, h, low, c) in enumerate(held, 1):
         if h >= e["stop"]:
             return e | {"status": "CLOSED", "exit_time": t + BAR, "exit": max(e["stop"], o), "reason": "stop"}
+        if low <= e["tp"]:
+            return e | {"status": "CLOSED", "exit_time": t + BAR, "exit": e["tp"], "reason": "tp"}
         if i == HOLD:
             return e | {"status": "CLOSED", "exit_time": t + BAR, "exit": c, "reason": "time"}
     return e | {"status": "OPEN", "exit_time": held[-1][0] + BAR if held else t0, "exit": held[-1][4] if held else entry,
