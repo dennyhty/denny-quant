@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, claude/project-thread-t012rc]
-    paths: ["web/**", "reports/**", "denny_quant/**", "signal_*.py", "shadow_snapshot.py", "stats/**", ".github/workflows/pages.yml"]
+    paths: ["web/**", "reports/**", "denny_quant/**", "signal_*.py", "shadow_snapshot.py", "new_listing_shadow.py", "stats/**", ".github/workflows/pages.yml"]
 
 permissions:
   contents: read
@@ -95,6 +95,21 @@ jobs:
             echo "影子紀錄這次沒更新，沿用上一份"
             mkdir -p site/data/shadow
             for f in state ledger meta summary; do [ -f "shadow_prev_$f.json" ] && cp "shadow_prev_$f.json" "site/data/shadow/$f.json"; done
+          fi
+          exit 0
+      # 新上架合約滿 1 天做空、抱 7 天的影子紀錄（new_listing_shadow.py）。失敗就沿用上一份，不影響部署。
+      - name: 新上架影子紀錄（只記錄不下單）
+        run: |
+          owner="${GITHUB_REPOSITORY%/*}"; repo="${GITHUB_REPOSITORY#*/}"
+          code=$(curl -sS --retry 3 --retry-delay 5 -H 'Cache-Control: no-cache' -o nl_prev.json -w '%{http_code}' \
+            "https://${owner}.github.io/${repo}/data/shadow/new_listing.json?t=$(date +%s)") || code="curl 失敗"
+          if [ "$code" = "404" ]; then rm -f nl_prev.json
+          elif [ "$code" != "200" ]; then echo "讀取 shadow/new_listing.json 失敗：HTTP $code"; exit 1; fi
+          args=""; [ -f nl_prev.json ] && args="--previous nl_prev.json"
+          if ! timeout 120 python new_listing_shadow.py --out site $args; then
+            echo "新上架影子紀錄這次沒更新，沿用上一份"
+            mkdir -p site/data/shadow
+            [ -f nl_prev.json ] && cp nl_prev.json site/data/shadow/new_listing.json
           fi
           exit 0
       - uses: actions/upload-pages-artifact@v3
