@@ -99,7 +99,7 @@ def run_g(px: dict, carry: dict, shuffles: int = 1000) -> pd.DataFrame:
                     for j in RNG.integers(252, n - 252, shuffles)] if shuffles else [np.nan]
             d = (x - bh * x.std() / bh.std()).dropna()
             flips = sum((s.diff().abs() > 0).sum() for s in sg.values())
-            rows.append({"cfg": f"{name} {tag}", **perf(x), "p_shift": float(np.mean(np.array(null) >= sharpe(x))),
+            rows.append({"cfg": f"{name} {tag}", **perf(x), "p_shift": float(np.mean(np.array(null) >= sharpe(x))) if shuffles else np.nan,
                          "z_vs_bh": nw_t(d), "flips": int(flips)})
     return pd.DataFrame(rows)
 
@@ -204,6 +204,34 @@ def run_d(carry: dict) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def run_x(carry: float, shuffles: int = 1000) -> pd.DataFrame:
+    """追加登記 X1/X2：美元 60 日方向當 BTC 的環境訊號，含 40／90 日與「BTC 自己 60 日動能」對照。"""
+    d, x = aligned("BTC-USD", yahoo("DX-Y.NYB")["close"])
+    r = d["close"].pct_change().fillna(0)
+    lev = (0.30 / np.sqrt(252) / r.rolling(60).std()).clip(upper=1)
+
+    def book(sig, c=carry):
+        w = (sig * lev).shift().fillna(0)
+        gap = pd.Series(d.index, d.index).diff().dt.days.fillna(1)
+        return (w * r - w.diff().abs().fillna(0) * SIDE_COST - w.clip(lower=0) * c * gap).iloc[91:]
+
+    bh, rows = book(pd.Series(1.0, d.index)), []
+    rows.append({"cfg": "一直做多（基準）", **perf(bh)})
+    for n in (60, 40, 90):
+        for tag, src in (("美元", -np.log(x).diff(n)), ("BTC自己動能", np.log(d["close"]).diff(n))):
+            if tag != "美元" and n != 60:
+                continue
+            for mode in ("只做多", "多空"):
+                s = np.sign(src).fillna(0)
+                s = s.clip(lower=0) if mode == "只做多" else s
+                b = book(s)
+                null = [sharpe(book(pd.Series(np.roll(s, j), s.index))) for j in RNG.integers(120, len(s) - 120, shuffles)]
+                dif = b - bh * b.std() / bh.std()
+                rows.append({"cfg": f"{tag}{n}日 {mode}", **perf(b), "p_shift": float(np.mean(np.array(null) >= sharpe(b))),
+                             "z_vs_bh": nw_t(dif), "flips": int((s.diff().abs() > 0).sum())})
+    return pd.DataFrame(rows)
+
+
 def lead_lag() -> tuple[pd.DataFrame, pd.DataFrame]:
     dxy, rows, yr = yahoo("DX-Y.NYB")["close"], [], {}
     for asset, name in (("GC=F", "黃金"), ("BTC-USD", "BTC")):
@@ -238,8 +266,11 @@ def main() -> None:
     other = {k: yahoo(k)["close"].where(lambda s: s > 1).dropna() for k in ("CL=F", "HG=F", "PL=F", "NG=F")}
     o = run_g(other, dict.fromkeys(other, f["XAUUSDT"]), 0)
     ll, yr = lead_lag()
+    zero = dict.fromkeys(carry, 0.0)
+    g0, d0, xx = run_g(metals, zero, 0), run_d(zero), run_x(carry["BTC-USD"])
     dd = run_d(carry)
-    for n, t in (("metals_trend", g), ("metals_trend_other", o), ("dxy_leadlag", ll), ("dxy_corr_yearly", yr), ("dxy_signal", dd)):
+    for n, t in (("metals_trend", g), ("metals_trend_other", o), ("dxy_leadlag", ll), ("dxy_corr_yearly", yr), ("dxy_signal", dd),
+                 ("metals_trend_nocarry", g0), ("dxy_signal_nocarry", d0), ("dxy_regime_btc", xx)):
         t.to_csv(f"{OUT}{n}_20261223.csv", index=n == "dxy_corr_yearly")
         print(f"\n== {n}")
         with pd.option_context("display.width", 260, "display.max_columns", 40):
