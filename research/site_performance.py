@@ -4,7 +4,7 @@ python -m research.exit_unify --source binance_ext     # 先產生 output/exit_u
 python -m research.site_performance                    → web/perf/vegas_backtest.json
 
 規則和實盤一樣：4H、2H 都用 1/3/5R 各平 1/4、TP1 後保本、TP2 後移到 TP1、最後 1/4 追蹤 3 ATR；
-合併帳戶 2H、4H 各自做（2026-10-20 起同幣同向兩張都做，同一週期同一個幣同時只一張）。每筆 0.25% 風險，每邊手續費 0.05%，沒算滑價和資金費率。
+合併帳戶 2H、4H 各自做（2026-10-20 起同幣同向兩張都做，同一週期同一個幣同時只一張）。每筆 0.3% 風險，每邊手續費 0.05%，沒算滑價和資金費率。
 損益記在出場那天。最大回撤只看已平倉（每筆出場後的資金），含未平倉浮動損益的回撤會更深。
 2026-12-01 起和實盤一樣：空單進場前最近一次已結算的資金費率為負就不做（被擋掉的單不佔位子）；
 合約上市前（現貨補長的年份）沒有資金費率，照做。--allow-neg-funding-short 看舊規則。
@@ -23,7 +23,7 @@ import pandas as pd
 from research.exit_unify import per_interval
 from research.stop_research import cluster_key, cluster_stats
 
-RISK = 0.0025
+RISK = 0.003
 BOOKS = ("4H+2H", "4H", "2H")
 
 
@@ -90,7 +90,7 @@ def btc_daily(days: pd.DatetimeIndex) -> pd.Series:
 
 
 def daily_returns(tr: pd.DataFrame, days: pd.DatetimeIndex) -> pd.Series:
-    """每天（出場日）的單利報酬：sum R × 0.25%。"""
+    """每天（出場日）的單利報酬：sum R × 0.3%。"""
     return (tr.groupby(tr["exit_t"].dt.floor("D"))["r"].sum() * RISK).reindex(days, fill_value=0.0)
 
 
