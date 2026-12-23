@@ -171,6 +171,28 @@ systemctl enable --now binance-trader@testnet
 更新方式和維加斯一樣（見下面「日常操作」）；沒有新的環境變數。想只在測試網跑、實盤先不做，在 `deploy/binance-trader.service` 的
 `ExecStart` 後面加 `--no-engulf`（要分模式的話，可以另外放 `/etc/systemd/system/binance-trader@live.service.d/override.conf`）。
 
+## 新幣做空 new_listing（2026-12-23 起）
+
+第三個策略，用同樣的 `--risk`、`--max-risk`、`--max-equity`、pause 檔。程式在 `denny_quant/signals/new_listing.py`：
+
+- **訊號**：每根 4H 收盤後看正式站 exchangeInfo，4 天內上架、`contractType=PERPETUAL`、`underlyingType=COIN`、交易中的 USDT 合約，
+  K 線剛好收完第 6 根（滿 1 天）就做空。不看市值前 100 名、成交額、資金費率。美股、ETF、商品合約不做；欄位缺了也不做。
+- **進場**：市價（不掛限價單，和回測一樣收盤就進）。收盤後超過 30 分鐘才掃到（重啟、斷線）就不追，推播原因。
+- **出場**：止損 = 成交價 +30%（條件市價單）；止盈 = 成交價 −30% 全部平倉（限價單）；兩張都在成交後馬上掛在幣安。
+  止損掛不上就立刻平倉。進場後 7 天整還沒出場，撤單、市價平倉。
+- **槓桿**：現有規則「槓桿 ≤ 1/(2×止損%)」算出來是 1 倍逐倉，保證金約等於整張名目金額。
+- **倉位**：500 U、0.3% 風險時名目約 5 U，剛好在最小名目金額，所以最小名目金額多留 5%（約 5.3 U，風險約 0.31%）；超過 `--max-risk` 就不做。
+- **下單規格**：新幣是程式啟動後才上架的，開倉前會重抓一次下單交易所的規格。測試網常常沒有新幣，會推播「沒有這個合約」。
+- **開關**：`--no-new-listing`（已開的倉照常管理到結束）。
+- **狀態檔**：id 結尾是 `|new_listing`、client id 開頭 `n4H…`、`processed` 多一個 `new_listing|4H`。第一次啟動只記時間，下一根 4H 收盤才開始做。
+- **看目前有哪些新幣**（只讀公開行情、不下單）：`.venv/bin/python -m denny_quant.signals.new_listing`。
+- **影子紀錄**：網站部署時 `new_listing_shadow.py` 用同一套規則和估計成本記帳（`data/shadow/new_listing.json`），用來對照實盤成交。
+
+## 止盈單被幣安縮小（2026-12-23 修正）
+
+同幣同向有兩張單時，平倉掛單加起來會超過合併倉位，幣安可能把止盈單自動取消或縮小。縮小後成交的單狀態一樣是 `FILLED`，
+但成交量比原本掛的少。程式現在用實際成交量（`executedQty`）記帳：差額在價格已越過止盈價時市價補平，否則用原價補掛，並推播「TP… 只成交 …」。
+
 ## 警報、心跳、狀態檔備份
 
 - **警報（Telegram）**：持倉管理（被幣安 418 封鎖、或連續失敗）或整個迴圈連續失敗超過 10 分鐘，推**一次**警報，

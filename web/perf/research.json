@@ -8,6 +8,7 @@
     "info": "參考"
   },
   "groups": [
+    {"name": "實盤新幣做空", "items": [{"date": "2026-12-23", "title": "新幣做空上實盤：止盈、槓桿與最終規則", "file": "signals/report_new_listing_live_20261223.md", "status": "live", "summary": "新上架滿 1 天做空，止損 +30%、止盈 −30%、最多抱 7 天：659 筆、勝率 64%、每筆 +0.149R（扣成本）。沒過嚴格門檻，Denny 決定直接上實盤。"}]},
     {
       "name": "實盤日線吞沒",
       "items": [

@@ -2346,3 +2346,48 @@ def test_engulf_legacy_single_tp_position_still_closes_fully_without_ema_logic(t
     ex.trigger("TAKE_PROFIT_MARKET", oid=pos["tp_ids"][0])
     tr.step_manage(at(clock))
     assert not tr.store.positions and not ex.positions()
+
+
+# ---------- 止盈單被幣安縮小（2026-12-22 PAXG：掛 0.007 只成交 0.002，狀態是 FILLED）----------
+def _shrunk_tp(tmp_path, px):
+    """TP1 掛單被縮小後成交。回傳 (ex, tr, sink, pos, TP1 原本的數量, 實際成交量)。"""
+    ex = FakeExchange(price=100.0, df=candles([(101, 99, 100)] * 3))
+    ex.reject_post_only = True                        # 直接市價進場
+    tr, sink, _ = make_maker(tmp_path, ex)
+    tr.try_open(make_signal())
+    pos = next(iter(tr.store.positions.values()))
+    want = pos["slices"][0]
+    done = 0.05
+    o = ex.orders[pos["tp_ids"][0]]
+    o["qty"] = done
+    ex.fill_limit(pos["tp_ids"][0])
+    assert o["status"] == "FILLED" and want > done
+    ex.px = px
+    tr.step_manage(T0 + pd.Timedelta(minutes=30))
+    return ex, tr, sink, pos, want, done
+
+
+def test_shrunk_tp_closes_the_rest_at_market_when_price_is_beyond(tmp_path):
+    ex, tr, sink, pos, want, done = _shrunk_tp(tmp_path, px=104.5)
+    assert pos["tps_hit"] == 1
+    assert pos["remaining"] == pytest.approx(pos["qty_f"] - want)
+    assert ex.positions()[("XUSDT", "LONG")] == pytest.approx(pos["remaining"])   # 程式記的和交易所一致
+    assert any("只成交 0.05" in m for m in sink)
+    stops = [o for o in ex.algo.values() if o["type"] == "STOP_MARKET"]
+    assert len(stops) == 1 and stops[0]["qty"] == pytest.approx(pos["remaining"])
+
+
+def test_shrunk_tp_is_replaced_when_price_came_back(tmp_path):
+    ex, tr, sink, pos, want, done = _shrunk_tp(tmp_path, px=102.0)
+    assert pos["tps_hit"] == 0
+    assert pos["remaining"] == pytest.approx(pos["qty_f"] - done)
+    assert ex.positions()[("XUSDT", "LONG")] == pytest.approx(pos["remaining"])
+    new = ex.orders[pos["tp_ids"][0]]
+    assert new["status"] == "NEW" and new["qty"] == pytest.approx(want - done)
+    stops = [o for o in ex.algo.values() if o["type"] == "STOP_MARKET"]
+    assert len(stops) == 1 and stops[0]["qty"] == pytest.approx(pos["remaining"])
+    ex.fill_limit(pos["tp_ids"][0])
+    ex.px = 104.5
+    tr.step_manage(T0 + pd.Timedelta(minutes=31))
+    assert pos["tps_hit"] == 1 and pos["remaining"] == pytest.approx(pos["qty_f"] - want)
+    assert ex.positions()[("XUSDT", "LONG")] == pytest.approx(pos["remaining"])

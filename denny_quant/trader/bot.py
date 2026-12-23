@@ -38,7 +38,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -46,19 +46,20 @@ import pandas as pd
 
 from .. import indicators as ind
 from ..binance_history import binance_symbols
-from ..signals import get
+from ..signals import get, new_listing
 from ..signals.strategy import LONG, Signal
 from ..signals.tracker import breakeven, track
 from ..universe import TOP100, binance_perp_for, monthly_top
 from .binance import DEAD, NOT_FOUND, POST_ONLY_REJECT, BinanceError, BinanceFutures, OrderUnknown
 from .risk import RiskRules, can_open, risk_multiplier
-from .sizing import Filters, fmt, plan_size, split
+from .sizing import Filters, fmt, parse_filters, plan_size, split
 
 BAR = {"2H": pd.Timedelta(hours=2), "4H": pd.Timedelta(hours=4), "1D": pd.Timedelta(days=1)}
-VEGAS, ENGULF = "vegas_trend", "engulf_1d"
+VEGAS, ENGULF, NEW_LISTING = "vegas_trend", "engulf_1d", new_listing.NAME
 # 要掃描的（策略, 週期），同一個時間點多個都有訊號時照這個順序（2H 先做）
-SLOTS = ((VEGAS, "2H"), (VEGAS, "4H"), (ENGULF, "1D"))
-STRATEGY_TEXT = {ENGULF: "日線吞沒"}  # 推播文字裡取代週期的名稱；維加斯沒列，照舊顯示 2H / 4H
+SLOTS = ((VEGAS, "2H"), (VEGAS, "4H"), (ENGULF, "1D"), (NEW_LISTING, new_listing.INTERVAL))
+STRATEGY_TEXT = {ENGULF: "日線吞沒", NEW_LISTING: "新幣做空"}  # 推播文字裡取代週期的名稱；維加斯沒列，照舊顯示 2H / 4H
+NEW_LISTING_LATE = 1800.0  # 新幣做空：收盤後超過幾秒才掃到（程式剛重啟、斷線）就不追，回測是收盤當下進場
 KLINE_LIMIT = 1500  # 幣安單次 K 線上限；持倉沒有時間上限，抓的根數要夠涵蓋持倉期間
 LABEL = {"paper": "幣安紙上交易", "testnet": "幣安測試網", "live": "幣安實盤"}
 AUDIT_EVERY = 3600.0  # 多久比對一次交易所倉位和程式記錄（秒）；一次只用一個 positions 請求
@@ -97,6 +98,8 @@ class Config:
     # 日線吞沒（engulf_1d）：開關和自己的流動性門檻（0 = 不設；--min-adv 只管維加斯）
     engulf: bool = True
     engulf_min_adv: float = 0.0
+    # 新幣做空（signals/new_listing.py）：不看幣池、成交額、資金費率。binance_trader.py 預設開，--no-new-listing 關掉
+    new_listing: bool = False
     # 維加斯空單：最近一次已結算的資金費率為負就不做（空單擁擠、容易被軋）。
     # 研究（report_funding_rs_20261201.md，事後發現）：負費率空單約 +0.01R、其他空單約 +0.33R，t -4.9；
     # 2026-12-01 Denny 決定實盤直接加。binance_trader.py 預設開，--allow-neg-funding-short 關掉。查不到費率照做
@@ -368,8 +371,9 @@ class Trader:
         self._loop_out = Outage("主迴圈無法正常執行", notify)
         self.last_loop: float | None = None
         self.last_manage_ok: float | None = None
-        self.slots = [(n, iv) for n, iv in SLOTS if cfg.engulf or n != ENGULF]
-        self.strategies = {n: get(n) for n, _ in self.slots}
+        off = {n for n, on in ((ENGULF, cfg.engulf), (NEW_LISTING, cfg.new_listing)) if not on}
+        self.slots = [(n, iv) for n, iv in SLOTS if n not in off]
+        self.strategies = {n: get(n) for n, _ in self.slots if n != NEW_LISTING}
         self.symbols = {}
         self._coins_month: str | None = None
         self._coins_warned: str | None = None
@@ -499,6 +503,45 @@ class Trader:
         found = [s for _, batch in res for s in batch or []]
         return sorted(found, key=lambda s: s.symbol)
 
+    def find_new_listings(self, close: pd.Timestamp) -> list[Signal]:
+        """剛好上架滿 1 天的新幣。名單看正式站的 exchangeInfo；抓不到就丟例外，下一輪再試（這根還沒記成已處理）。"""
+        syms = new_listing.candidates(self.data.exchange_info(), int(close.timestamp() * 1000))
+        sigs, failed = [], []
+        for sym in syms:
+            for attempt in (0, 1):
+                try:
+                    sig = new_listing.signal_at(sym, self.data.klines(sym, new_listing.INTERVAL, 12), close)
+                except Exception as e:
+                    print(f"{sym} 新幣 K 線失敗: {e}", flush=True)
+                    if attempt:
+                        failed.append(sym)
+                    else:
+                        self._sleep(RETRY_PAUSE)
+                    continue
+                if sig:
+                    sigs.append(sig)
+                break
+        if failed:
+            self.notify(f"新幣做空掃描有 {len(failed)} 個幣抓不到 K 線，可能漏掉：{'、'.join(map(_pair, failed[:5]))}")
+        if not sigs:
+            return []
+        late = self._clock() - close.timestamp()
+        if late > NEW_LISTING_LATE:
+            for sig in sigs:
+                self._mark_skip(sig, "late", f"晚了 {late / 60:.0f} 分鐘才掃到")
+            self.notify(f"新幣做空：{'、'.join(_pair(s.symbol) for s in sigs)} 晚了 {late / 60:.0f} 分鐘才掃到，不追")
+            return []
+        # 新幣是程式啟動之後才上架的：下單規格要重抓（從下單的那個交易所，測試網可能還沒有這個幣）
+        self.filters.update(parse_filters((getattr(self.broker, "client", None) or self.data).exchange_info()))
+        out = []
+        for sig in sigs:
+            if sig.symbol in self.filters:
+                out.append(sig)
+            else:
+                self._mark_skip(sig, "unlisted", "下單的交易所沒有這個合約")
+                self.notify(f"{_pair(sig.symbol)} 新幣做空，不做：{LABEL.get(self.cfg.mode, self.cfg.mode)}沒有這個合約")
+        return out
+
     def blocked(self, sig: Signal) -> str:
         for p in self.store.positions.values():
             if p["symbol"] != sig.symbol:
@@ -512,7 +555,7 @@ class Trader:
         for key in self.due(now):
             name, iv = by_key[key]
             close = bar_close(now, iv)
-            sigs = self.find_signals(iv, close, name)
+            sigs = self.find_new_listings(close) if name == NEW_LISTING else self.find_signals(iv, close, name)
             # 沒訊號也印一行，看紀錄就知道每根收盤都有掃（不推 Telegram）
             print(time.strftime("%Y-%m-%d %H:%M:%S"),
                   f"{_slot(name, iv)} 收盤 {close:%m-%d %H:%M} UTC 掃描完成：{len(sigs)} 個訊號，持倉 {len(self.store.positions)} 張",
@@ -549,7 +592,7 @@ class Trader:
         reason = self.blocked(sig)
         kind = "dup" if reason else ""
         adv = (sig.info or {}).get("adv_usdt")
-        min_adv = self.cfg.engulf_min_adv if sig.strategy == ENGULF else self.cfg.min_adv
+        min_adv = {ENGULF: self.cfg.engulf_min_adv, NEW_LISTING: 0.0}.get(sig.strategy, self.cfg.min_adv)
         if not reason and min_adv > 0 and adv is not None and adv < min_adv:
             reason = f"近 30 天日均成交額 {adv / 1e4:,.0f} 萬 U，低於門檻 {min_adv / 1e4:,.0f} 萬 U"
             kind = "adv"
@@ -585,7 +628,10 @@ class Trader:
             self._mark_skip(sig, "balance", f"讀不到帳戶餘額（{e}）")
             self.notify(f"{head}，不做：讀不到帳戶餘額（{e}）")
             return
-        size, why = plan_size(equity, self.cfg.risk * mult, sig.price, sig.sl, self.filters[sig.symbol],
+        f = self.filters[sig.symbol]
+        if sig.strategy == NEW_LISTING:  # 倉位約 5 U，剛好在最小名目金額：留 5%，收盤到下單之間跌一點才不會被拒（-4164）
+            f = replace(f, min_notional=f.min_notional * 1.05)
+        size, why = plan_size(equity, self.cfg.risk * mult, sig.price, sig.sl, f,
                               tuple(sig.exit.get("portions") or (0.25, 0.25, 0.25)), self.cfg.max_risk)
         if size is None:
             self._mark_skip(sig, "size", why)
@@ -899,7 +945,7 @@ def client_tag(sig: Signal) -> str:
     name = sig.symbol
     if not re.fullmatch(r"[A-Za-z0-9]+", name) or len(name) > 14:
         name = hashlib.md5(sig.symbol.encode()).hexdigest()[:10]
-    return f"{'v' if sig.strategy == VEGAS else 'g'}{sig.interval}{int(sig.time.timestamp())}{sig.side[0]}{name}"
+    return f"{ {VEGAS: 'v', NEW_LISTING: 'n'}.get(sig.strategy, 'g')}{sig.interval}{int(sig.time.timestamp())}{sig.side[0]}{name}"
 
 
 class EntryUnknown(RuntimeError):
@@ -1063,6 +1109,10 @@ class LiveBroker:
             ids = pos.setdefault("close_orders", [])
             if oid not in ids:
                 ids.append(oid)
+            # 同幣同向還有別張單的平倉單掛著時，幣安會把超過倉位的止盈單自動縮小：狀態是 FILLED，成交量卻比掛的少
+            # （2026-12-22 PAXG：掛 0.007 只成交 0.002）。記下實際成交量，由 manage 照實際的記、剩下的補平
+            if done > 0:
+                self._short_fill = done
             return "filled", float(o.get("avgPrice") or 0)
         return ("open" if st in ("NEW", "PARTIALLY_FILLED") else "gone"), 0.0
 
@@ -1239,7 +1289,7 @@ class LiveBroker:
         tag = client_tag(sig)
         qty = fmt(size.steps * f.step, f.step)
         resting = bool(sig.exit.get("limit"))  # 日線吞沒：一般限價單（GTC）放著等，不追市價
-        if resting or self.cfg.maker_entry:
+        if resting or (self.cfg.maker_entry and not sig.exit.get("market")):  # 新幣做空一律市價（和回測一樣收盤就進）
             # 做多往下、做空往上取到價格單位，掛的價格不會比訊號價差
             ticks = sig.price / f.tick
             px = (math.floor(ticks + 1e-9) if d > 0 else math.ceil(ticks - 1e-9)) * f.tick
@@ -1326,7 +1376,9 @@ class LiveBroker:
         if sig.exit.get("max_bars"):
             # 成交那根日線之後第 max_bars 根收盤（= 成交日 + max_bars + 1 天的 00:00 UTC）還沒出場就市價平倉，和研究的 60 根一樣
             bar_ms = int(sig.exit.get("bar_ms") or 86_400_000)
-            pos["exit_at"] = (int(time.time() * 1000) // bar_ms + int(sig.exit["max_bars"]) + 1) * bar_ms
+            n = int(sig.exit["max_bars"])
+            pos["exit_at"] = ((int(time.time() * 1000) // bar_ms + n + 1) * bar_ms if sig.exit.get("limit")
+                              else int(sig.time.timestamp() * 1000) + n * bar_ms)  # 收盤市價進場（新幣做空）：從訊號收盤算
         tag, sell = pos["tag"], pos["close_side"]
         try:
             pos["stop_id"] = self._place_stop(pos, stop, 0)
@@ -1682,7 +1734,19 @@ class LiveBroker:
         n_tps = len(pos["tps"])  # 維加斯 3 個；日線吞沒只有 1 個（1R 全平）
         while pos["tps_hit"] < n_tps:
             n = pos["tps_hit"]
+            self._short_fill = None
             st, price = self.tp_status(pos, pos["tp_ids"][n])
+            done, self._short_fill = self._short_fill, None
+            if st == "filled" and done is not None and pos["slices"][n] - done > pos["step"] / 2:
+                # 止盈只平了一部分：先照實際成交記帳，剩下的當作止盈單不見了，下面補平 / 補掛（止損已成交就不用補）
+                pos["fills"].append([done, price or pos["tps"][n]])
+                pos["remaining"] = max(0.0, pos["remaining"] - done)
+                pos["slices"][n] -= done
+                pos["tp_ids"][n] = None
+                notify(f"{name}：TP{n + 1} 只成交 {done:g}，還差 {pos['slices'][n]:g}，補平剩下的")
+                if stop_filled:
+                    break
+                st = "gone"
             if st == "pending" and stop_filled:  # 止盈也剛觸發：等它有結果再一起結算
                 return None
             if st == "gone" and not stop_filled:  # 止盈單不見了（被取消或查無此單）：補掛，不然這份永遠不會出場
