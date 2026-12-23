@@ -188,6 +188,11 @@ systemctl enable --now binance-trader@testnet
 - **看目前有哪些新幣**（只讀公開行情、不下單）：`.venv/bin/python -m denny_quant.signals.new_listing`。
 - **影子紀錄**：網站部署時 `new_listing_shadow.py` 用同一套規則和估計成本記帳（`data/shadow/new_listing.json`），用來對照實盤成交。
 
+## 止盈單被幣安縮小（2026-12-23 修正）
+
+同幣同向有兩張單時，平倉掛單加起來會超過合併倉位，幣安可能把止盈單自動取消或縮小。縮小後成交的單狀態一樣是 `FILLED`，
+但成交量比原本掛的少。程式現在用實際成交量（`executedQty`）記帳：差額在價格已越過止盈價時市價補平，否則用原價補掛，並推播「TP… 只成交 …」。
+
 ## 警報、心跳、狀態檔備份
 
 - **警報（Telegram）**：持倉管理（被幣安 418 封鎖、或連續失敗）或整個迴圈連續失敗超過 10 分鐘，推**一次**警報，

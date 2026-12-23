@@ -1109,6 +1109,10 @@ class LiveBroker:
             ids = pos.setdefault("close_orders", [])
             if oid not in ids:
                 ids.append(oid)
+            # 同幣同向還有別張單的平倉單掛著時，幣安會把超過倉位的止盈單自動縮小：狀態是 FILLED，成交量卻比掛的少
+            # （2026-12-22 PAXG：掛 0.007 只成交 0.002）。記下實際成交量，由 manage 照實際的記、剩下的補平
+            if done > 0:
+                self._short_fill = done
             return "filled", float(o.get("avgPrice") or 0)
         return ("open" if st in ("NEW", "PARTIALLY_FILLED") else "gone"), 0.0
 
@@ -1730,7 +1734,19 @@ class LiveBroker:
         n_tps = len(pos["tps"])  # 維加斯 3 個；日線吞沒只有 1 個（1R 全平）
         while pos["tps_hit"] < n_tps:
             n = pos["tps_hit"]
+            self._short_fill = None
             st, price = self.tp_status(pos, pos["tp_ids"][n])
+            done, self._short_fill = self._short_fill, None
+            if st == "filled" and done is not None and pos["slices"][n] - done > pos["step"] / 2:
+                # 止盈只平了一部分：先照實際成交記帳，剩下的當作止盈單不見了，下面補平 / 補掛（止損已成交就不用補）
+                pos["fills"].append([done, price or pos["tps"][n]])
+                pos["remaining"] = max(0.0, pos["remaining"] - done)
+                pos["slices"][n] -= done
+                pos["tp_ids"][n] = None
+                notify(f"{name}：TP{n + 1} 只成交 {done:g}，還差 {pos['slices'][n]:g}，補平剩下的")
+                if stop_filled:
+                    break
+                st = "gone"
             if st == "pending" and stop_filled:  # 止盈也剛觸發：等它有結果再一起結算
                 return None
             if st == "gone" and not stop_filled:  # 止盈單不見了（被取消或查無此單）：補掛，不然這份永遠不會出場
