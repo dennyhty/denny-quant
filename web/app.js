@@ -209,7 +209,7 @@ function renderStats() {
   const since = (state.ledger || {}).since;
   $("stats").innerHTML = `<div class="sum-row">
       <div><span class="muted">實盤規則回測 · ${name}</span>${bt ? `<b>${bt.trades.toLocaleString()} 筆 · 勝率 ${(bt.win_rate * 100).toFixed(0)}% · 每筆 ${fmtR(bt.avg_r)}</b>
-        <span class="muted">${bt.start.slice(0, 7)} ~ ${bt.end.slice(0, 7)}，最大回撤 ${bt.max_dd_pct.toFixed(0)}%（每筆風險 0.25%）</span>` : "<b>—</b>"}</div>
+        <span class="muted">${bt.start.slice(0, 7)} ~ ${bt.end.slice(0, 7)}，最大回撤 ${bt.max_dd_pct.toFixed(0)}%（每筆風險 0.3%）</span>` : "<b>—</b>"}</div>
       <div><span class="muted">網站訊號紀錄${since ? `（${fmtTime(since, false).slice(0, 10)} 起）` : ""}</span>
         <b>${lg.trades} 筆${lg.trades ? ` · 勝率 ${(lg.wins / lg.trades * 100).toFixed(0)}% · 每筆 ${fmtR(lg.sum_r / lg.trades)}` : ""}</b>
         <span class="muted">持倉中 ${lg.open} 筆</span></div>
