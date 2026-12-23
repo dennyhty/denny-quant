@@ -125,7 +125,7 @@ def signals_d(a: pd.Series, dxy: pd.Series) -> dict:
     r10 = np.log(a).diff(10)
     res = zscore(r10 - beta * np.log(dxy).diff(10))
     only = -np.sign(r20)
-    ls = lambda up, dn: pd.Series(np.where(up, 1.0, np.where(dn, -1.0, 0.0)), a.index)  # noqa: E731
+    ls = lambda up, dn: pd.Series(np.where(up, 1.0, np.where(dn, -1.0, 0.0)), a.index)
     return {
         "D1 美元先動": (ls((z <= -1.5) & (r20 < 0), (z >= 1.5) & (r20 > 0)), only, 20),
         "D2 美元力竭": (ls((prev >= 70) & (rs < 70) & (r20 < 0), (prev <= 30) & (rs > 30) & (r20 > 0)), only, 20),

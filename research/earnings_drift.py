@@ -1,7 +1,7 @@
 """美股財報後順勢（E）。規格：reports/signals/prereg_events_macro_20261223.md。
 
 財報時間 = SEC 8-K 第 2.02 項（營運結果）的收件時間，UTC。股票 = 幣安有合約的美股（research.binance_stock_perps 的名單）。
-CIK 對照表：output/cik.csv（ticker, cik），抓資料時會用 SEC 回傳的代號再核對一次。
+CIK 對照表：資料快取 sec_8k/_cik.csv（ticker, cik，取自 PyPI 套件 edgartools 內附的 SEC 名單），抓資料時會用 SEC 回傳的代號再核對一次。
 
 python -m research.earnings_drift
 """
@@ -9,6 +9,7 @@ python -m research.earnings_drift
 from __future__ import annotations
 
 import json
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -26,6 +27,13 @@ HOLDS, SIDE_COST, Z_MIN = (5, 20, 60), 0.0015, 2.0
 UA = {"User-Agent": "research-client/1.0"}
 
 
+def _save(path, write) -> None:
+    """先寫暫存檔再改名，多個程序同時抓也不會留下壞檔。"""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    write(tmp)
+    os.replace(tmp, path)
+
+
 def filings(tk: str, cik: int) -> pd.DatetimeIndex:
     p = data_dir("sec_8k") / f"{tk}.json"
     if not p.exists():
@@ -37,7 +45,7 @@ def filings(tk: str, cik: int) -> pd.DatetimeIndex:
             time.sleep(0.5)
             parts.append(requests.get(f"https://data.sec.gov/submissions/{f['name']}", headers=UA, timeout=40).json())
         hits = sorted({a for q in parts for a, i, m in zip(q["acceptanceDateTime"], q["items"], q["form"]) if m == "8-K" and "2.02" in i})
-        p.write_text(json.dumps({"tickers": d["tickers"], "t": hits}))
+        _save(p, lambda q: q.write_text(json.dumps({"tickers": d["tickers"], "t": hits})))
     d = json.loads(p.read_text())
     if tk not in d["tickers"]:
         return pd.DatetimeIndex([])
@@ -48,7 +56,8 @@ def prices(tk: str) -> pd.DataFrame:
     p = data_dir("yahoo_us") / f"{tk}_1d.csv.gz"
     if not p.exists():
         p.parent.mkdir(parents=True, exist_ok=True)
-        ru._get(tk, {"interval": "1d", "period1": 0, "period2": int(time.time())}).to_csv(p, index=False)
+        got = ru._get(tk, {"interval": "1d", "period1": 0, "period2": int(time.time())})
+        _save(p, lambda q: got.to_csv(q, index=False, compression="gzip"))
     try:
         d = pd.read_csv(p, parse_dates=["time"])
     except pd.errors.EmptyDataError:
@@ -89,7 +98,7 @@ class Book:
 
 
 def main() -> None:
-    cik = pd.read_csv("output/cik.csv").drop_duplicates("ticker").set_index("ticker")["cik"]
+    cik = pd.read_csv(data_dir("sec_8k") / "_cik.csv").dropna().drop_duplicates("ticker").set_index("ticker")["cik"]
     tks = [t for t in load_universe().query("type == 'EQUITY'")["ticker"] if t in cik.index]
     spy = prices("SPY")
     with ThreadPoolExecutor(4) as ex:
