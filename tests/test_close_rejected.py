@@ -165,3 +165,63 @@ def test_urgent_retry_waits_seconds_then_backs_off(tmp_path):
         tr.idle(60.0)
         waits.append(round(t[0] - start))
     assert waits == [300, 5, 10, 20, 40, 60, 60]
+
+
+def test_time_exit_keeps_the_stop_while_closing(tmp_path):
+    """平倉單送出時（被拒、被封 418、止盈撤單斷線）交易所上都要有止損。"""
+    ex, tr, sink, pos = opened(tmp_path)
+    pos["exit_at"], pos["signal"]["exit"]["max_bars"] = 1, 1
+    real = ex.market_order
+
+    def banned(*a, **k):
+        raise BinanceError(418, -1003, "banned")
+    ex.market_order = banned
+    tr.step_manage(NOW)
+    assert len(ex.stops()) == 1 and pos["stop_id"] == ex.stops()[0]["algoId"] and tr._urgent == 1
+    ex.market_order, ex.close = real, "reject"
+    tr.step_manage(NOW)
+    assert ex.naked == 0 and "止損暫時留在" in sink[-1]
+
+
+def test_message_does_not_claim_a_dead_stop(tmp_path):
+    ex, tr, sink, pos = opened(tmp_path)
+    ex.cancel_conditional(pos["stop_id"])      # 止損不見了，同一輪 TP1 又成交
+    ex.trigger("TAKE_PROFIT_MARKET", 0)
+    ex.px, ex.close = 95.0, "reject"           # 保本和原止損都被越過，掛不回去
+    tr.step_manage(NOW)
+    assert not ex.stops() and "目前沒有止損" in sink[-1] and tr._urgent == 1
+
+
+def test_ban_without_a_stop_is_announced_once(tmp_path):
+    ex, tr, sink, pos = opened(tmp_path)
+    ex.cancel_conditional(pos["stop_id"])
+
+    def banned(*a, **k):
+        raise BinanceError(418, -1003, "banned")
+    ex.conditional_order = banned
+    tr.step_manage(NOW)
+    tr.step_manage(NOW)
+    assert len([m for m in sink if "目前沒有止損" in m]) == 1
+
+
+@pytest.mark.parametrize("err", [OrderUnknown("逾時"), BinanceError(400, -1111, "precision")])
+def test_failed_replacement_of_missing_stop_retries_soon_without_duplicates(tmp_path, err):
+    ex, tr, sink, pos = opened(tmp_path)
+    ex.cancel_conditional(pos["stop_id"])
+    real, sent = ex.conditional_order, []
+
+    def flaky(*a, **k):
+        cid = k["client_id"]
+        if cid in sent:                        # 和幣安用戶端一樣：重複 id 查回前一次掛上的那張
+            return {"algoId": ex.stops()[0]["algoId"]}
+        if isinstance(err, OrderUnknown):      # 其實掛上了
+            sent.append(cid)
+            real(*a, **k)
+        raise err
+    ex.conditional_order = flaky
+    tr.step_manage(NOW)
+    assert pos["stop_id"] is None and tr._urgent == 1
+    if not sent:
+        ex.conditional_order = real
+    tr.step_manage(NOW)
+    assert [o["algoId"] for o in ex.stops()] == [pos["stop_id"]] and tr._urgent == 0
