@@ -171,7 +171,7 @@ class FakeExchange:
         oid = self.next_id
         self.next_id += 1
         self.algo[oid] = {"algoId": oid, "symbol": symbol, "ps": ps, "type": kind, "trigger": float(trigger),
-                          "qty": None if quantity is None else float(quantity)}
+                          "qty": None if quantity is None else float(quantity), "cid": client_id}
         return {"algoId": oid}
 
     def cancel_conditional(self, oid):
@@ -183,6 +183,13 @@ class FakeExchange:
         o = self.done[oid]
         return {"algoStatus": o["algoStatus"], "triggerPrice": str(o["trigger"]),
                 "actualPrice": str(o.get("fill") or 0), "actualOrderId": o.get("actualOrderId")}
+
+    def algo_order_by_client(self, client_id):
+        for oid, o in [*self.algo.items(), *self.done.items()]:
+            if o.get("cid") == client_id:
+                return {"algoId": oid, "algoStatus": o.get("algoStatus", "NEW"), "triggerPrice": str(o["trigger"])}
+        from denny_quant.trader.binance import BinanceError
+        raise BinanceError(400, -2013, "Order does not exist.")
 
     def order_trades(self, symbol, order_id):
         return self.trades.get(order_id, [])
