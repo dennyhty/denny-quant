@@ -791,6 +791,10 @@ class Trader:
         pos["risk_mult"] = mult
         self.store.positions[pos["id"]] = pos
         self.store.save()
+        if pos.get("entry_fail"):
+            self.notify(f"{head}，已進場 {pos['qty']} @ {pos['entry']:.6g}，但{pos.pop('entry_fail')}")
+            self.store.save()
+            return
         extra = "（風險減半）" if mult < 1 else ""
         extra += f"（最小下單量，實際風險 {size.risk_frac:.2%}）" if size.bumped else ""
         if pos.get("pending") and pos["pending"].get("resting"):
@@ -834,7 +838,9 @@ class Trader:
     def _needs_retry(pos: dict) -> bool:
         """這張單不能等下一次一般輪詢（即時推送正常時是 5 分鐘）：止損該移、該平卻沒做成，
         或交易所上沒有止損，或已經平掉、只差結算。限價進場還在等成交的不算。"""
-        if pos.get("pending") or "remaining" not in pos:  # 紙上交易沒有 remaining
+        if pos.get("pending"):  # 已經取消、但市價補單或平倉沒做完：可能有沒止損的倉位
+            return bool(pos["pending"].get("canceled"))
+        if "remaining" not in pos:  # 紙上交易沒有 remaining
             return False
         return (bool(pos.get("close_retry")) or pos.get("stop_want") is not None or pos.get("stop_id") is None
                 or pos["remaining"] <= pos["step"] / 2)
@@ -1446,6 +1452,8 @@ class LiveBroker:
         for pos in store.positions.values():
             if pos.get("pending"):  # 限價進場還沒成交完，本來就還沒有止損
                 continue
+            if pos.get("pending_close"):  # 平倉結果不明：倉位可能已經不在，交給 manage 先查單
+                continue
             try:
                 if self.status(pos, pos.get("stop_id"))[0] == "gone":
                     pos["stop_version"] = pos.get("stop_version", 0) + 1
@@ -1531,7 +1539,7 @@ class LiveBroker:
 
     def _arm(self, pos: dict, sig: Signal, f: Filters, qty: float, entry: float, order_ids: list) -> None:
         """成交後：價位以實際成交價重算（止損距離照訊號的比例），掛止損和三個止盈。
-        掛不上止損就馬上平掉這張單，絕不留沒有止損的倉位。"""
+        掛不上止損就馬上平掉這張單；連平倉都沒成功時設 pos["entry_fail"]（要推播的說明），這張單照樣交給 manage。"""
         d = sig.direction
         ps = sig.side
         risk = abs(sig.price - sig.sl) / sig.price * entry
@@ -1560,30 +1568,45 @@ class LiveBroker:
         try:
             pos["stop_id"] = self._place_stop(pos, stop, 0)
         except Exception as e:
+            pos["stop_id"] = None
             try:
-                self.client.market_order(sig.symbol, sell, ps, pos["qty"], f"{tag}x")
-            except Exception as e2:  # 平倉也沒成功（或結果不明）：倉位可能還在而且沒有止損，要講清楚
-                raise EntryUnknown(f"止損掛單失敗（{e}），市價平倉（{tag}x）也失敗（{e2}）。"
-                                   f"{self._unknown_text(sig.symbol, ps, tag + 'x')}") from e2
+                self._close_rest(pos, "x")
+            except Exception as e2:
+                # 平倉也沒成功（被拒、只成交一部分、結果不明）：倉位可能還在而且沒有止損。
+                # 不能丟例外（呼叫端會放棄這張單）：留在記錄裡，由 manage 幾秒後先查平倉結果，再補掛止損或平掉
+                pos["close_retry"] = True
+                pos["tp_ids"] = [None] * len(pos["tps"])
+                if self.cfg.maker_tp:
+                    pos["tp_kind"] = "limit"
+                pos["need_tps"] = True  # 之後止損補得上，止盈也要一起掛
+                pos["entry_fail"] = (f"止損掛單失敗（{e}），市價平倉沒有完成（{e2}）；還剩 {pos['remaining']:g}，"
+                                     f"目前沒有止損！請留意，幾秒後自動重試")
+                return
             raise RuntimeError(f"止損掛單失敗，已市價平倉：{e}")
+        self._place_tps(pos)
+
+    def _place_tps(self, pos: dict) -> None:
+        """掛全部止盈。掛不上的記 None，之後由 manage 補。"""
+        tag, sell, symbol = pos["tag"], pos["close_side"], pos["symbol"]
+        step, tick = pos["step"], pos["tick"]
         pos["tp_ids"] = []
         if self.cfg.maker_tp:
             pos["tp_kind"] = "limit"
-        for n, (tp, q) in enumerate(zip(tps, pos["slices"][:3])):
+        for n, (tp, q) in enumerate(zip(pos["tps"], pos["slices"][:3])):
             try:
                 if self.cfg.maker_tp:
-                    r = self.client.limit_order(sig.symbol, sell, ps, fmt(q, f.step), fmt(tp, f.tick),
+                    r = self.client.limit_order(symbol, sell, pos["side"], fmt(q, step), fmt(tp, tick),
                                                 f"{tag}t{n + 1}", tif="GTC")
                     pos["tp_ids"].append(r.get("orderId"))
                     if self._orders is not None:
-                        self._orders.setdefault(sig.symbol, set()).add(r.get("orderId"))
+                        self._orders.setdefault(symbol, set()).add(r.get("orderId"))
                 else:
-                    r = self.client.conditional_order(sig.symbol, sell, ps, "TAKE_PROFIT_MARKET", fmt(tp, f.tick),
-                                                      quantity=fmt(q, f.step), client_id=f"{tag}t{n + 1}")
+                    r = self.client.conditional_order(symbol, sell, pos["side"], "TAKE_PROFIT_MARKET", fmt(tp, tick),
+                                                      quantity=fmt(q, step), client_id=f"{tag}t{n + 1}")
                     pos["tp_ids"].append(r.get("algoId"))
             except Exception as e:
                 pos["tp_ids"].append(None)
-                print(f"{sig.symbol} TP{n + 1} 掛單失敗: {e}", flush=True)
+                print(f"{symbol} TP{n + 1} 掛單失敗: {e}", flush=True)
 
     def _finish_entry(self, pos: dict, o: dict, sig: Signal, f: Filters, chase: dict | None) -> None:
         """限價進場結束（全部成交，或逾時取消後剩下的已市價補上）：合併成交、掛止損止盈，拿掉 pending。"""
@@ -1664,6 +1687,9 @@ class LiveBroker:
             pos["drop"] = True
             notify(f"{name}：進場成交後{e}")
             return
+        if pos.get("entry_fail"):
+            notify(f"{name}：進場成交後{pos.pop('entry_fail')}")
+            return
         how = ("全部掛單成交" if rest_steps <= 0 else f"掛單成交 {done:g}，其餘取消") if p.get("resting") else \
             ("全部掛單成交" if chase is None else f"掛單成交 {done:g}，其餘市價")
         notify(f"{name}：進場 {pos['qty']} @ {pos['entry']:.6g}（{how}），止損 {pos['stop']:.6g}，"
@@ -1731,6 +1757,27 @@ class LiveBroker:
         pos["remaining"] = 0.0
         if r.get("orderId"):
             pos.setdefault("close_orders", []).append(r["orderId"])
+
+    def _resolve_close(self, pos: dict) -> None:
+        """上一次平倉單結果不明：先查清楚成交多少再做別的事。不查就掛止損或再平，同幣同向還有別張單時會平到它。"""
+        cid = pos.get("pending_close")
+        if not cid:
+            return
+        o = self._lookup(self.client.order, pos["symbol"], cid)
+        if o is None:  # 查無此單：沒有下成
+            pos.pop("pending_close", None)
+            return
+        done = min(float(o.get("executedQty") or 0), pos["remaining"])
+        if str(o.get("status") or "").upper() in ("NEW", "PARTIALLY_FILLED"):
+            pos["close_retry"] = True
+            raise RuntimeError("上一張市價平倉單還沒有結果，幾秒後再查")
+        if done > pos["step"] / 2:
+            pos["fills"].append([done, float(o.get("avgPrice") or 0) or self.client.price(pos["symbol"])])
+            pos["remaining"] = max(0.0, pos["remaining"] - done)
+            if o.get("orderId"):
+                pos.setdefault("close_orders", []).append(o["orderId"])
+        pos.pop("pending_close", None)
+        pos["close_n"] = pos.get("close_n", 0) + 1
 
     def _ema_exit_due(self, pos: dict, now: pd.Timestamp) -> bool:
         """W2 出場（signal.exit["ema_exit"] = EMA 週期，只有新規則的日線吞沒才有）：TP1 觸及之後，
@@ -1957,6 +2004,7 @@ class LiveBroker:
             self.manage_pending(pos, notify)
             return None
         name = f"{_pair(pos['symbol'])} {_pslot(pos)} {_side_text(pos['side'])}"
+        self._resolve_close(pos)
         if pos["remaining"] <= pos["step"] / 2:  # 上一輪已經平掉（例如移止損失敗時市價平倉）
             return self.finish(pos)
         st, stop_price = self.status(pos, pos.get("stop_id"))
@@ -2082,6 +2130,14 @@ class LiveBroker:
                 pos["stop_version"] = stop_version
                 raise
             pos.pop("close_retry", None)
+            if pos.pop("need_tps", None):  # 進場時止損掛不上、也沒平掉的單：現在有止損了，照原計畫繼續
+                left = pos["remaining"]
+                for n, q in enumerate(pos["slices"]):  # 中間可能已平掉一部分
+                    pos["slices"][n] = min(q, left)
+                    left = max(0.0, left - q)
+                self._place_tps(pos)
+                notify(f"{name}：止損已補掛在 {pos['stop']:.6g}（還有 {pos['remaining']:g}），止盈也掛上了，照原計畫繼續")
+                return None
             notify(f"{name}：止損單不見了{why}，已補掛在 {pos['stop']:.6g}")
         bar = BAR[pos["interval"]]
         if pos["tps_hit"] >= 3 and pos["trail"] > 0:
