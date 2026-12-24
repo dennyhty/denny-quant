@@ -336,7 +336,10 @@ class BinanceFutures:
             except BinanceError as e:
                 if not (dup_ok and e.code == DUPLICATE):
                     raise
-                found = lookup()
+                try:
+                    found = lookup()
+                except Exception as q:  # id 重複 = 那張單存在：查不到只是結果不明，不能當成被拒
+                    raise OrderUnknown(f"{e}；查單也失敗：{q}") from q
                 if str(found.get("algoStatus") or found.get("status") or "").upper() in DEAD:
                     raise
                 return found

@@ -166,6 +166,11 @@ def _portions(sig: Signal) -> tuple:
     return (0.25, 0.25, 0.25) if p is None else tuple(p)
 
 
+def _warn(pos: dict, msg: str) -> None:
+    """記一則這輪結束要推播的提醒；同一輪有兩則時都要留。"""
+    pos["warn"] = f"{pos['warn']}；{msg}" if pos.get("warn") else msg
+
+
 def signal_from(d: dict) -> Signal:
     return Signal(d["symbol"], d["interval"], d["side"], pd.Timestamp(d["time"], unit="ms", tz="UTC"),
                   d["price"], d["sl"], list(d["tps"]), d["strategy"], d.get("info") or {}, d.get("exit") or {})
@@ -1195,19 +1200,12 @@ class LiveBroker:
                 raise
             return None
 
-    def _replace_tp(self, pos: dict, n: int, oid, name: str, notify) -> float | None:
+    def _replace_tp(self, pos: dict, n: int, name: str, notify) -> float | None:
         """止盈單不見了（被取消、過期、查無此單）：用這一份還沒平的數量補掛同一個價位。
         價格已經越過止盈價（掛條件單會被 -2021 拒絕）：這一份直接市價平掉，回傳成交價，由 manage 照「止盈成交」處理
         （TP3 之後接著追蹤止損）。交易所上已經沒有倉位（-2022）：照目前價格把剩下的記帳，manage 隨後結算。
         其他失敗不往外丟（不能擋住止損的檢查），同樣的錯誤只推一次，一小時後再試。"""
         pos.pop("tp_short", None)
-        gone, self._gone_fill = getattr(self, "_gone_fill", None), None
-        if gone:  # 限價止盈取消前已部分成交：那部分照成交記帳，只補剩下的
-            done, px = gone
-            pos["fills"].append([done, px or pos["tps"][n]])
-            pos["remaining"] = max(0.0, pos["remaining"] - done)
-            pos["slices"][n] = max(0.0, pos["slices"][n] - done)
-            pos.setdefault("close_orders", []).append(oid)
         qty = min(pos["slices"][n], pos["remaining"])
         if qty <= pos["step"] / 2:
             return None
@@ -1268,6 +1266,23 @@ class LiveBroker:
         notify(f"{name}：TP{n + 1} 止盈單不見了，已補掛在 {tp:.6g}（數量 {qty:g}）")
         return None
 
+    def _book_gone(self, pos: dict, n: int, gone: tuple | None) -> None:
+        """限價止盈被取消 / 過期前已部分成交：那部分照實記帳一次，之後不再看這張單（留著 id 會每輪重複記）。
+        比這張單剩下的還多的部分可能平到同幣同向另一張單，交給 _settle_stale。"""
+        if not gone:
+            return
+        done, px = gone
+        px = px or pos["tps"][n]
+        own = min(done, pos["remaining"])
+        if own > pos["step"] / 2:
+            pos["fills"].append([own, px])
+            pos["remaining"] = max(0.0, pos["remaining"] - own)
+        if done - own > pos["step"] / 2:
+            pos.setdefault("stale_filled", []).append([done - own, px, None])
+        pos["slices"][n] = max(0.0, pos["slices"][n] - done)
+        pos.setdefault("close_orders", []).append(pos["tp_ids"][n])
+        pos["tp_ids"][n] = None
+
     def _adopt_tps(self, pos: dict) -> None:
         """掛止盈時結果不明的：查得到就接手，不會再補掛一張變成兩張。"""
         for k, cid in list((pos.get("tp_try") or {}).items()):
@@ -1290,6 +1305,8 @@ class LiveBroker:
         except BinanceError:  # 明確被拒：沒有這張單
             pos.pop("pending_tp", None)
             raise
+        if str(r.get("status") or "").upper() in ("NEW", "PARTIALLY_FILLED"):  # 還沒有最後結果：留著 pending_tp，下一輪查
+            raise RuntimeError(f"TP{n + 1} 的市價單還沒有結果，幾秒後再查")
         pos.pop("pending_tp", None)
         pos.setdefault("tp_retry", {}).pop(str(n), None)
         pos.get("tp_fail_msg", {}).pop(str(n), None)
@@ -1312,7 +1329,7 @@ class LiveBroker:
             return price
         if pos["remaining"] - qty > half:
             pos["slices"][n] = done
-            pos["warn"] = (f"TP{n + 1} 市價只平掉 {done:g}（原本 {qty:g}），沒平掉的 {qty - done:g} 併入剩下的倉位，止損一起保護")
+            _warn(pos, f"TP{n + 1} 市價只平掉 {done:g}（原本 {qty:g}），沒平掉的 {qty - done:g} 併入剩下的倉位，止損一起保護")
             return price
         pos["fills"].append([done, price])
         pos["remaining"] = max(0.0, pos["remaining"] - done)
@@ -1336,13 +1353,13 @@ class LiveBroker:
     def tp_status(self, pos: dict, oid) -> tuple[str, float]:
         """止盈單的狀態，和 status() 一樣的回傳。限價止盈：全部成交才算 filled，部分成交還是 open
         （部分成交的數量在取消時由 _cancel_tps 記帳）。"""
+        self._gone_fill = self._short_fill = None  # 一定要先清：留著會記到別張單上
         if pos.get("tp_kind") != "limit":
             return self.status(pos, oid)
         if oid is None:
             return "gone", 0.0
         if oid in self.order_ids(pos["symbol"]):
             return "open", 0.0
-        self._gone_fill = None
         o = self._lookup(self.client.order_by_id, pos["symbol"], oid)
         if o is None:  # 查無此單：已取消、沒成交又超過 3 天的單幣安就查不到了（有成交的一定查得到）
             return "gone", 0.0
@@ -1770,6 +1787,7 @@ class LiveBroker:
     def _place_stop(self, pos: dict, price: float, version):
         """止損用這張單剩下的數量掛（雙向持倉下 SELL+LONG / BUY+SHORT 只會減倉，不會反向開倉）。
         掛上去的數量記在 stop_qty：止損成交時用來判斷有沒有多平到同幣同向另一張單的數量。"""
+        self._stop_tried = True
         qty = pos["remaining"]
         try:
             r = self._send_stop(pos, price, qty, f"{pos['tag']}s{version}")
@@ -1780,7 +1798,7 @@ class LiveBroker:
             live = self.client.positions().get((pos["symbol"], pos["side"]), 0.0)
             if live <= pos["step"] / 2 or live >= qty:
                 raise
-            pos["warn"] = f"交易所上只有 {live:g}，程式記錄剩 {qty:g}，止損先用 {live:g} 掛"
+            _warn(pos, f"交易所上只有 {live:g}，程式記錄剩 {qty:g}，止損先用 {live:g} 掛")
             r = self._send_stop(pos, price, live, f"{pos['tag']}s{version}c")
             qty = live
         pos["stop_qty"] = float(fmt(qty, pos["step"]))
@@ -1790,12 +1808,17 @@ class LiveBroker:
 
     def _send_stop(self, pos: dict, price: float, qty: float, cid: str) -> dict:
         """送出一張止損。結果不明時把內容記在 stop_try：同一個 id 再送時幣安用戶端會查回前一張，
-        價位、數量都一樣才能當成掛好了；內容不同就先把前一張找出來列入待撤，再用新的 id 掛。"""
+        價位、數量都一樣才能當成掛好了；內容不同就先把前一張找出來列入待撤，再用新的 id 掛。
+        一定先查再送：直接重送被拒（-2021、-2022、被封）時，會以為前一張也不存在。"""
         want = [cid, fmt(price, pos["tick"]), fmt(qty, pos["step"])]
         last = pos.get("stop_try")
-        if last and last[:3] != want:
-            self._resolve_stop_try(pos)
-        n = pos["stop_try"][3] if pos.get("stop_try") else pos.get("stop_seq", 0)
+        if last:
+            o = self._find_stop_try(last)
+            if o is not None and last[:3] == want:  # 上次其實掛上了（已觸發也算，下一輪看狀態記帳）
+                pos.pop("stop_try")
+                return o
+            self._retire_stop_try(pos, o)
+        n = pos.get("stop_seq", 0)
         pos["stop_try"] = [*want, n]
         try:
             r = self.client.conditional_order(pos["symbol"], pos["close_side"], pos["side"], "STOP_MARKET", want[1],
@@ -1806,16 +1829,29 @@ class LiveBroker:
         pos.pop("stop_try", None)
         return r
 
-    def _resolve_stop_try(self, pos: dict) -> None:
-        """結果不明的止損：掛上了就列入待撤。之後的止損一律換新 id，不會查回這張。"""
-        last = pos.get("stop_try")
-        if not last:
-            return
-        o = self._lookup(self.client.algo_order_by_client, last[0] + (f"n{last[3]}" if last[3] else ""))
-        if o is not None and o.get("algoId"):
+    def _find_stop_try(self, last: list) -> dict | None:
+        """查結果不明的那張止損；沒掛上、已取消都回 None。查詢失敗不是「止損被拒」，不能讓 move_stop 拿去平倉。"""
+        try:
+            o = self._lookup(self.client.algo_order_by_client, last[0] + (f"n{last[3]}" if last[3] else ""))
+        except BinanceError as e:
+            if e.status == 418:
+                raise
+            raise RuntimeError(f"查不到上一張止損的結果，幾秒後再試（{e}）") from e
+        if o is None or not o.get("algoId") or str(o.get("algoStatus") or "").upper() in DEAD:
+            return None
+        return o
+
+    def _retire_stop_try(self, pos: dict, o: dict | None) -> None:
+        """掛上了就列入待撤；之後的止損一律換新 id，不會查回這張。"""
+        last = pos.pop("stop_try")
+        if o is not None:
             self._add_stale(pos, o["algoId"], float(last[2]))
         pos["stop_seq"] = last[3] + 1
-        pos.pop("stop_try", None)
+
+    def _resolve_stop_try(self, pos: dict) -> None:
+        """這張單要結案了：結果不明的止損查清楚，掛上了就列入待撤。"""
+        if pos.get("stop_try"):
+            self._retire_stop_try(pos, self._find_stop_try(pos["stop_try"]))
 
     @staticmethod
     def _add_stale(pos: dict, oid, qty: float) -> None:
@@ -1872,7 +1908,10 @@ class LiveBroker:
                 continue
             self._short_fill = None
             st, price = self.tp_status(pos, pos["tp_ids"][m])
-            done, self._short_fill, self._gone_fill = self._short_fill, None, None
+            done, self._short_fill = self._short_fill, None
+            if st == "gone":
+                self._book_gone(pos, m, self._gone_fill)
+                pos["tp_ids"][m] = None
             if st != "filled":
                 continue
             q = min(pos["slices"][m] if done is None else done, pos["remaining"])
@@ -1909,8 +1948,14 @@ class LiveBroker:
             if e.code != -2022 or not self._flat(pos):  # -2022：倉位已經不在，沒東西可平
                 if not kw and 400 <= e.status < 500 and e.status != 418:
                     pos.pop("pending_close", None)  # 幣安明確拒絕（例如 -4131）：沒有這張單，重試時不必先查
-                raise
+                if e.code != -2022 or not self._write_off(pos):
+                    raise
+                pos.pop("pending_close", None)
+                pos["close_n"] = n + 1
+                return self._close_rest(pos, reason)  # 只平交易所上真的還有的數量
             r = {}  # 被別的單平掉了（止損或止盈已成交）：照目前價格記帳
+        if str(r.get("status") or "").upper() in ("NEW", "PARTIALLY_FILLED"):  # 還沒有最後結果：留著 pending_close，下一輪查
+            raise RuntimeError("市價平倉單還沒有結果，幾秒後再查")
         done = float(r["executedQty"]) if r.get("executedQty") not in (None, "") else pos["remaining"]
         if pos["remaining"] - done > pos["step"] / 2:
             # 盤口太薄時市價單可能只成交一部分就結束：只記成交的，剩下的還在交易所上，不能當成全平
@@ -1930,6 +1975,55 @@ class LiveBroker:
         pos["remaining"] = 0.0
         if r.get("orderId"):
             pos.setdefault("close_orders", []).append(r["orderId"])
+
+    def _write_off(self, pos: dict) -> bool:
+        """平倉數量比交易所上的倉位大（例如手動平過一部分）：記錄改成實際數量，少的照目前價格記帳，不然永遠平不掉。
+        止盈先撤（部分成交的先照實記）。分不清是誰的時候回 False，下一輪再看。"""
+        if getattr(self, "_siblings", None) is None:  # 不在 manage 裡（剛進場）：不知道有沒有別張單
+            return False
+        before = pos["remaining"]
+        self._cancel_tps(pos)
+        if before - pos["remaining"] > pos["step"] / 2:
+            return True
+        short = self._shortfall([pos, *self._siblings])
+        gone = min(short or 0.0, pos["remaining"])
+        if gone <= pos["step"] / 2:
+            return False
+        pos["fills"].append([gone, self.client.price(pos["symbol"])])
+        pos["remaining"] = max(0.0, pos["remaining"] - gone)
+        pos.pop("recheck", None)
+        _warn(pos, f"平倉時交易所上的倉位比記錄少 {gone:g}（可能手動平過），少的照目前價格估算，請核對")
+        return True
+
+    def _shortfall(self, group: list) -> float | None:
+        """同幣同向這幾張單的記錄，合計比交易所多多少。有哪張單可能剛成交、還沒處理時回 None：數字還不能拿來分配。
+        先查倉位再重抓掛單：查倉位之前成交的，掛單清單裡一定已經沒有它。"""
+        group = [s for s in group if s.get("pending") or s["remaining"] > s["step"] / 2]
+        if not group:
+            return 0.0
+        live = self.client.positions().get((group[0]["symbol"], group[0]["side"]), 0.0)
+        self.begin_step()
+        want = 0.0
+        for s in group:
+            if s.get("pending"):  # 限價進場還沒結束（日線吞沒可能掛很久）：只算已經成交的部分
+                if s["pending"].get("canceled"):
+                    return None
+                want += float(self.client.order_by_id(s["symbol"], s["pending"]["order"]).get("executedQty") or 0)
+                continue
+            if any(s.get(k) for k in ("stop_unknown", "stop_try", "stale_stops", "stale_filled", "pending_tp",
+                                      "tp_try")):
+                return None
+            if s.get("stop_id") is not None and not self._is_open(s, s["stop_id"]):
+                return None
+            want += s["remaining"]
+            for m, oid in enumerate(s.get("tp_ids") or []):
+                if oid is None or m < s["tps_hit"] or str(m) in s.get("tp_early", {}):
+                    continue
+                if not self._is_open(s, oid, s.get("tp_kind", "algo")):
+                    return None
+                if s.get("tp_kind") == "limit":  # 還掛著的止盈已成交的部分：取消或全部成交時才記，這裡先扣
+                    want -= float(self.client.order_by_id(s["symbol"], oid).get("executedQty") or 0)
+        return want - live
 
     def _resolve_close(self, pos: dict) -> None:
         """上一次平倉單結果不明：先查清楚成交多少再做別的事。不查就掛止損或再平，同幣同向還有別張單時會平到它。"""
@@ -1957,9 +2051,12 @@ class LiveBroker:
         cid = pos.get("stop_unknown")
         if not cid:
             return
+        t = pos.get("stop_try")  # 實際送出的 id（數量改小重掛時多一個 c）和數量
+        if t:
+            cid = t[0] + (f"n{t[3]}" if t[3] else "")
         o = self._lookup(self.client.algo_order_by_client, cid)
         if o is not None and o.get("algoId"):
-            pos["stop_id"], pos["stop_qty"] = o["algoId"], pos["qty_f"]
+            pos["stop_id"], pos["stop_qty"] = o["algoId"], float(t[2]) if t else pos["qty_f"]
         pos.pop("stop_unknown", None)
         pos.pop("stop_try", None)
 
@@ -2022,6 +2119,10 @@ class LiveBroker:
         """時間出場、EMA 出場：先撤止盈，市價平掉剩下的；止損留到平倉成功後才由 finish 撤，平不掉時倉位才有保護。"""
         pos["close_retry"] = True  # 中途斷線也要幾秒後重試
         self._cancel_tps(pos)
+        # 結果不明的止損可能已經掛上、甚至成交了：先查清楚，不然市價平掉的會是同幣同向另一張單的數量
+        self._resolve_stop_try(pos)
+        self._drop_stale(pos)
+        self._settle_stale(pos, False, self._siblings)
         try:
             self._close_rest(pos, reason)
         except Exception as e:
@@ -2039,6 +2140,8 @@ class LiveBroker:
         try:
             new = self._place_stop(pos, price, version)
         except BinanceError as e:
+            if e.status in (418, 429):  # 被封、被限流不是這個價位掛不上：舊止損留著，下一輪再移
+                raise
             err, new = e, None
             if e.code != -2021:
                 if old:
@@ -2135,17 +2238,23 @@ class LiveBroker:
             return
         ids = self.order_ids(pos["symbol"])
         for n, oid in enumerate(tps):
-            if not oid or oid not in ids:
+            if not oid or n < pos["tps_hit"] or str(n) in pos.get("tp_early", {}):
+                continue
+            if oid not in ids:  # 已經不在掛單清單：交易所自己取消的也可能先成交了一部分
+                if self.tp_status(pos, oid)[0] == "gone":
+                    self._book_gone(pos, n, self._gone_fill)
+                    pos["tp_ids"][n] = None
                 continue
             o = self.client.cancel_order(pos["symbol"], oid)
+            st = str(o.get("status") or "").upper()
+            if st in ("NEW", "PARTIALLY_FILLED"):
+                raise RuntimeError(f"TP{n + 1} 還沒撤掉，幾秒後再試")
             ids.discard(oid)
+            if st == "FILLED":
+                continue  # 取消前剛好全部成交：留給止盈迴圈
             done = float(o.get("executedQty") or 0)
-            if str(o.get("status") or "").upper() == "FILLED" or done <= pos["step"] / 2:
-                continue  # 全部成交（取消前剛好成交完）留給止盈迴圈；沒成交就沒事
-            pos["fills"].append([done, float(o.get("avgPrice") or 0) or pos["tps"][n]])
-            pos["remaining"] = max(0.0, pos["remaining"] - done)
-            pos.setdefault("close_orders", []).append(oid)
-            pos.setdefault("partial_tps", []).append(n + 1)
+            self._book_gone(pos, n, (done, float(o.get("avgPrice") or 0)) if done > pos["step"] / 2 else None)
+            pos["tp_ids"][n] = None
 
     def finish(self, pos: dict) -> float:
         self._cancel_orders(pos)
@@ -2162,38 +2271,67 @@ class LiveBroker:
         剩下的止盈也成交了）。只有一個倉位時幣安會把超出的部分擋掉或只平到倉位為止；但同幣同向還有別張單時，
         合併倉位夠大，多出來的就會平到別張單。幣安實際怎麼做沒有驗證過，所以兩種都處理：
         用 positions 看合併倉位，比其他單記錄的少才從它們扣（照這張單的止損成交價記帳），否則不動。"""
-        others = [s for s in siblings if s["remaining"] > s["step"] / 2]
+        others = [s for s in siblings if not s.get("pending") and s["remaining"] > s["step"] / 2]
         if not others:
             return
-        # 其他單本身有條件單不在掛單清單（可能剛成交、還沒處理）：倉位變少不一定是被多平，不自己猜，只提醒
-        unsure = any((s.get("stop_id") is not None and not self._is_open(s, s.get("stop_id")))
-                     or any(oid is not None and not self._is_open(s, oid, s.get("tp_kind", "algo"))
-                            for oid in list(s.get("tp_ids") or [])[s["tps_hit"]:])
-                     for s in others)
+        # 其他單可能也剛成交、還沒處理：倉位變少不一定是被多平，不自己猜，等它們處理完再對（_recheck）
         try:
-            live = None if unsure else self.client.positions().get((pos["symbol"], pos["side"]), 0.0)
+            short = self._shortfall(others)
         except Exception as e:
             print(f"{pos['symbol']} 查倉位失敗: {e}", flush=True)
-            live = None
-        if live is None:
-            for s in others:
-                s["warn"] = (f"同方向的 {_pslot(pos)} 單出場時可能多平了最多 {extra:g}，無法確認，"
-                             f"請到幣安核對倉位（程式記錄剩 {s['remaining']:g}）")
+            short = None
+        if short is None:
+            others[0].setdefault("recheck", []).append([extra, price, _pslot(pos)])
             return
-        short = min(extra, sum(s["remaining"] for s in others) - live)
-        if short <= pos["step"] / 2:  # 交易所沒有多平（超出的部分被擋掉）
-            return
-        for s in others:
+        self._deduct(others, min(extra, short), price, _pslot(pos))
+
+    @staticmethod
+    def _deduct(group: list, short: float, price: float, slot: str) -> None:
+        """被同幣同向的 slot 單多平了 short：從 group 依序扣掉並記帳。"""
+        for s in group:
+            if s.get("pending"):
+                continue
             take = min(short, s["remaining"])
-            if take <= s["step"] / 2:
+            if take <= s["step"] / 2:  # 交易所沒有多平（超出的部分被擋掉）
                 continue
             s["fills"].append([take, price])
             s["remaining"] = max(0.0, s["remaining"] - take)
             short -= take
-            s["warn"] = (f"同方向的 {_pslot(pos)} 單出場時多平了 {take:g}（交易所上只剩 {live:g}），"
-                         f"已從這張單扣掉、照 {price:.6g} 記帳，止損數量跟著改小")
+            _warn(s, f"同方向的 {slot} 單出場時多平了 {take:g}，已從這張單扣掉、照 {price:.6g} 記帳，止損數量跟著改小")
+
+    def _recheck(self, pos: dict, siblings) -> None:
+        """上次分不清有沒有被別張單多平：現在每張單都處理完了就對一次。"""
+        group = [pos, *siblings]
+        short = self._shortfall(group)
+        if short is None:
+            return
+        for extra, price, slot in pos.pop("recheck"):
+            take = min(extra, short)
+            self._deduct(group, take, price, slot)
+            short -= max(0.0, take)
 
     def manage(self, pos: dict, now: pd.Timestamp, notify, siblings=()) -> float | None:
+        """管理一張單。做到一半出錯（查單、補止盈失敗）而止損又不見了時，出錯前還沒輪到補止損的話先補上再往外丟。"""
+        self._stop_tried, self._siblings = False, siblings
+        try:
+            out = self._manage(pos, now, notify, siblings)
+            if pos.get("recheck"):
+                if out is None:
+                    self._recheck(pos, siblings)
+                else:  # 這張單結束了：交給還在的那張
+                    for s in [s for s in siblings if not s.get("pending")][:1]:
+                        s.setdefault("recheck", []).extend(pos.pop("recheck"))
+            return out
+        except Exception as e:
+            if (not self._stop_tried and not pos.get("pending") and pos.get("stop_id") is None
+                    and pos["remaining"] > pos["step"] / 2 and not pos.get("pending_close") and not pos.get("stop_unknown")
+                    and not (isinstance(e, BinanceError) and e.status == 418)):
+                self._backup_stop(pos)
+            raise
+        finally:
+            self._siblings = None
+
+    def _manage(self, pos: dict, now: pd.Timestamp, notify, siblings=()) -> float | None:
         if pos.get("pending"):  # 限價進場還沒結束
             self.manage_pending(pos, notify)
             return None
@@ -2239,6 +2377,9 @@ class LiveBroker:
                 settled, pos["slices"][n] = pos["tp_early"][str(n)], 0.0
             st, price = ("filled", settled) if settled is not None else self.tp_status(pos, pos["tp_ids"][n])
             done, self._short_fill = self._short_fill, None
+            if st == "gone":  # 不會再成交：記掉部分成交，之後不用再查這張
+                self._book_gone(pos, n, self._gone_fill)
+                pos["tp_ids"][n] = None
             if st == "filled" and done is not None and pos["slices"][n] - done > pos["step"] / 2:
                 # 止盈只平了一部分：先照實際成交記帳，剩下的當作止盈單不見了，下面補平 / 補掛（止損已成交就不用補）
                 pos["fills"].append([done, price or pos["tps"][n]])
@@ -2254,7 +2395,7 @@ class LiveBroker:
             if st == "gone" and str(n) in (pos.get("tp_try") or {}):
                 break
             if st == "gone" and not stop_filled and not pos.get("close_retry"):  # 止盈單不見了（被取消或查無此單）：補掛，不然這份永遠不會出場
-                px = self._replace_tp(pos, n, pos["tp_ids"][n], name, notify)
+                px = self._replace_tp(pos, n, name, notify)
                 if px is None:
                     break
                 st, price = "filled", px  # 價格已越過止盈價、已市價平掉這一份：照止盈成交處理（移止損 / 開始追蹤）
@@ -2360,9 +2501,13 @@ class LiveBroker:
                 notify(f"{name}：止損單不見了{why}，已補掛在 {pos['stop']:.6g}")
         if pos.get("need_tps"):  # 進場時止損沒掛好、也沒平掉的單：走到這裡表示有止損了，掛止盈、照原計畫繼續
             left = pos["remaining"]
-            for n, q in enumerate(pos["slices"]):  # 中間可能已平掉一部分
-                pos["slices"][n] = min(q, left)
-                left = max(0.0, left - q)
+            steps, portions = int(round(left / pos["step"])), _portions(signal_from(pos["signal"]))
+            if steps > len(portions):  # 中間可能已平掉一部分：剩下的重新照原比例分
+                pos["slices"] = [k * pos["step"] for k in split(steps, portions)]
+            else:
+                for n, q in enumerate(pos["slices"]):
+                    pos["slices"][n] = min(q, left)
+                    left = max(0.0, left - q)
             self._place_tps(pos)
             pos.pop("need_tps")
             pos.pop("close_retry", None)
