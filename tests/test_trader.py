@@ -151,6 +151,12 @@ class FakeExchange:
         self.by_cid[client_id] = {"executedQty": quantity, "avgPrice": str(self.px), "orderId": oid}
         return self.by_cid[client_id]
 
+    def order(self, symbol, client_id):
+        if client_id not in self.by_cid:
+            from denny_quant.trader.binance import BinanceError
+            raise BinanceError(400, -2013, "Order does not exist.")
+        return self.by_cid[client_id]
+
     def conditional_order(self, symbol, side, ps, kind, trigger, quantity=None, client_id=None):
         if kind == "STOP_MARKET" and self.fail_stop:
             from denny_quant.trader.binance import BinanceError
