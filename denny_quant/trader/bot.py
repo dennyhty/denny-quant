@@ -1016,6 +1016,8 @@ class Trader:
             if self.cfg.delist_short:
                 if now >= self._delist_next:  # 看公告不必跑整輪；跑完回來重算時間
                     self.poll_delist()
+                    if any(self._needs_retry(p) for p in self.store.positions.values()):  # 剛開的單沒掛上止損
+                        self._urgent = max(self._urgent, 1)
                     continue
                 wait = min(wait, self._delist_next - now)
             if self._wait(wake, wait):
@@ -1452,7 +1454,8 @@ class LiveBroker:
         for pos in store.positions.values():
             if pos.get("pending"):  # 限價進場還沒成交完，本來就還沒有止損
                 continue
-            if pos.get("pending_close"):  # 平倉結果不明：倉位可能已經不在，交給 manage 先查單
+            # 平倉或止損結果不明、進場還沒收尾：交給 manage 先查單，再補止損和止盈
+            if pos.get("pending_close") or pos.get("stop_unknown") or pos.get("need_tps"):
                 continue
             try:
                 if self.status(pos, pos.get("stop_id"))[0] == "gone":
@@ -1569,6 +1572,8 @@ class LiveBroker:
             pos["stop_id"] = self._place_stop(pos, stop, 0)
         except Exception as e:
             pos["stop_id"] = None
+            if not isinstance(e, BinanceError):  # 結果不明、斷線：止損其實可能掛上了，之後要先查（見 _resolve_stop）
+                pos["stop_unknown"] = f"{tag}s0"
             try:
                 self._close_rest(pos, "x")
             except Exception as e2:
@@ -1581,6 +1586,9 @@ class LiveBroker:
                 pos["need_tps"] = True  # 之後止損補得上，止盈也要一起掛
                 pos["entry_fail"] = (f"止損掛單失敗（{e}），市價平倉沒有完成（{e2}）；還剩 {pos['remaining']:g}，"
                                      f"目前沒有止損！請留意，幾秒後自動重試")
+                return
+            if pos.get("stop_unknown"):  # 倉位平了，但止損單可能還掛著：留到查清楚、取消後才結算
+                pos["entry_fail"] = f"止損掛單結果不明（{e}），已市價平倉；確認沒有留下止損單後結算"
                 return
             raise RuntimeError(f"止損掛單失敗，已市價平倉：{e}")
         self._place_tps(pos)
@@ -1778,6 +1786,16 @@ class LiveBroker:
                 pos.setdefault("close_orders", []).append(o["orderId"])
         pos.pop("pending_close", None)
         pos["close_n"] = pos.get("close_n", 0) + 1
+
+    def _resolve_stop(self, pos: dict) -> None:
+        """進場時第一張止損結果不明：查得到就接手（之後照一般止損管理或取消），免得再掛一張變成兩張。"""
+        cid = pos.get("stop_unknown")
+        if not cid:
+            return
+        o = self._lookup(self.client.algo_order_by_client, cid)
+        if o is not None and o.get("algoId"):
+            pos["stop_id"], pos["stop_qty"] = o["algoId"], pos["qty_f"]
+        pos.pop("stop_unknown", None)
 
     def _ema_exit_due(self, pos: dict, now: pd.Timestamp) -> bool:
         """W2 出場（signal.exit["ema_exit"] = EMA 週期，只有新規則的日線吞沒才有）：TP1 觸及之後，
@@ -2005,6 +2023,7 @@ class LiveBroker:
             return None
         name = f"{_pair(pos['symbol'])} {_pslot(pos)} {_side_text(pos['side'])}"
         self._resolve_close(pos)
+        self._resolve_stop(pos)
         if pos["remaining"] <= pos["step"] / 2:  # 上一輪已經平掉（例如移止損失敗時市價平倉）
             return self.finish(pos)
         st, stop_price = self.status(pos, pos.get("stop_id"))
@@ -2128,17 +2147,27 @@ class LiveBroker:
                     notify(f"{name}：止損單不見了{why}，交易所上已經沒有這個倉位，照目前價格記帳")
                     return self.finish(pos)
                 pos["stop_version"] = stop_version
+                if pos.get("need_tps") and e.status != 418:  # 進場後止損一直掛不上：和進場當下一樣，平掉
+                    try:
+                        self._close_rest(pos, "x")
+                    except Exception as e2:
+                        raise self._close_failed(pos, f"止損還是掛不上（{e}）", e2, False) from e2
+                    notify(f"{name}：止損還是掛不上（{e}），已市價平倉")
+                    return self.finish(pos)
                 raise
             pos.pop("close_retry", None)
-            if pos.pop("need_tps", None):  # 進場時止損掛不上、也沒平掉的單：現在有止損了，照原計畫繼續
-                left = pos["remaining"]
-                for n, q in enumerate(pos["slices"]):  # 中間可能已平掉一部分
-                    pos["slices"][n] = min(q, left)
-                    left = max(0.0, left - q)
-                self._place_tps(pos)
-                notify(f"{name}：止損已補掛在 {pos['stop']:.6g}（還有 {pos['remaining']:g}），止盈也掛上了，照原計畫繼續")
-                return None
-            notify(f"{name}：止損單不見了{why}，已補掛在 {pos['stop']:.6g}")
+            if not pos.get("need_tps"):
+                notify(f"{name}：止損單不見了{why}，已補掛在 {pos['stop']:.6g}")
+        if pos.get("need_tps"):  # 進場時止損沒掛好、也沒平掉的單：走到這裡表示有止損了，掛止盈、照原計畫繼續
+            left = pos["remaining"]
+            for n, q in enumerate(pos["slices"]):  # 中間可能已平掉一部分
+                pos["slices"][n] = min(q, left)
+                left = max(0.0, left - q)
+            self._place_tps(pos)
+            pos.pop("need_tps")
+            pos.pop("close_retry", None)
+            notify(f"{name}：止損已掛在 {pos['stop']:.6g}（還有 {pos['remaining']:g}）"
+                   f"{'，止盈也處理好了' if pos['tps'] else ''}，照原計畫繼續")
         bar = BAR[pos["interval"]]
         if pos["tps_hit"] >= 3 and pos["trail"] > 0:
             # 追蹤止損：TP3 那根 K 線起的最高價（做多）/ 最低價（做空）往回 3 ATR，每根收盤後更新

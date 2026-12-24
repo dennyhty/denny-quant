@@ -49,7 +49,7 @@ def test_stop_works_on_retry_then_trade_goes_on_with_all_tps(tmp_path):
     ex.stop_err, ex.close = None, "ok"
     tr.step_manage(NOW)
     assert [o["trigger"] for o in ex.stops()] == [pytest.approx(96.0)] and tr._urgent == 0
-    assert "止損已補掛在 96" in sink[-1]
+    assert "止損已掛在 96" in sink[-1]
     tps = sorted(o["trigger"] for o in ex.algo.values() if o["type"] == "TAKE_PROFIT_MARKET")
     assert tps == pytest.approx([104.0, 112.0, 120.0])
 
@@ -117,6 +117,51 @@ def test_survives_restart(tmp_path):
     assert not ex.algo
     tr2.step_manage(NOW)
     assert not tr2.store.positions and not ex.positions()
+
+
+def test_stop_keeps_failing_then_position_is_closed(tmp_path):
+    ex, tr, sink = setup(tmp_path, "reject")
+    ex.close = "ok"                                   # 止損還是掛不上，但可以平倉了
+    tr.step_manage(NOW)
+    assert not tr.store.positions and not ex.positions() and tr.store.ledger[-1]["pnl_source"] == "fills"
+
+
+def test_restart_before_retry_still_places_tps(tmp_path):
+    ex, tr, sink = setup(tmp_path, "reject")
+    tr2 = Trader(tr.cfg, ex, tr.broker, tr.notify, tr.filters)
+    ex.stop_err, ex.close = None, "ok"
+    tr2.broker.reconcile(tr2.store, tr2.notify)
+    tr2.step_manage(NOW)
+    assert len(ex.stops()) == 1 and len(ex.algo) == 4 and tr2._urgent == 0
+
+
+@pytest.mark.parametrize("close", ["reject", "ok", 0.05])
+def test_unknown_first_stop_that_is_live_is_adopted_not_doubled(tmp_path, close):
+    class Lost(NoStop):
+        stop_err, cids = None, {}
+
+        def conditional_order(self, *a, client_id=None, **k):
+            r = super().conditional_order(*a, client_id=client_id, **k)
+            if client_id.endswith("s0"):
+                self.cids = {client_id: r["algoId"]}
+                raise OrderUnknown("逾時")
+            return r
+
+        def algo_order_by_client(self, cid):
+            if cid not in self.cids:
+                raise BinanceError(400, -2013, "Order does not exist.")
+            return {"algoId": self.cids[cid]}
+    ex = Lost(price=100.0)
+    ex.close = close
+    tr, sink = make_trader(tmp_path, LiveBroker(ex, ex, Config(maker_entry=False, maker_tp=False)), ex)
+    tr.try_open(make_signal())
+    ex.close = "ok"
+    tr.step_manage(NOW)
+    if close == "ok":                                 # 已平倉：留下的止損單要取消
+        assert not tr.store.positions and not ex.algo and not ex.positions()
+    else:
+        assert len(ex.stops()) == 1 and len(ex.algo) == 4 and tr._urgent == 0
+        assert ex.stops()[0]["qty"] == pytest.approx(ex.positions()[KEY]) == pytest.approx(only(tr)["remaining"])
 
 
 def test_canceled_entry_waiting_for_close_is_urgent():
