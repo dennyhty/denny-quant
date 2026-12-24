@@ -2,7 +2,7 @@
 import pandas as pd
 import pytest
 from chaos import Chaos, mismatches, opened
-from test_trader import LONG, SHORT, T0, make_signal
+from test_trader import LONG, SHORT, T0, FakeExchange, make_signal
 
 from denny_quant.trader.bot import Trader
 
@@ -332,6 +332,72 @@ def test_unknown_reduced_entry_stop_is_found(tmp_path):
     assert len(ex.stops()) == len(tr.store.positions) and tr._urgent == 0
     if tr.store.positions:
         assert ex.stops()[0]["algoId"] == one(tr)["stop_id"]
+
+
+def test_unknown_sibling_close_is_not_written_off_from_this_trade(tmp_path):
+    """手動少了一部分，另一張又剛平倉但沒收到結果：不能把它平掉的算成這張少的，留下沒人管、沒止損的倉位。"""
+    from dataclasses import replace
+    ex = Chaos()
+    b = replace(make_signal(interval="4H", risk=6.0), tps=[], exit={"portions": []})
+    tr, sink = opened(tmp_path, ex, [b, make_signal()], maker_tp=True)
+    for p in tr.store.positions.values():
+        p["exit_at"] = 1
+    ex.pos[("XUSDT", "LONG")] -= 0.2
+    ex.plan = {"market": ["lost"]}
+    rounds(tr, 6)
+    assert not tr.store.positions and not ex.positions() and not ex.stops()
+
+
+@pytest.mark.parametrize("portions", [[0.5], [1.0], [0.25, 0.25, 0.25]])
+@pytest.mark.parametrize("maker", [True, False])
+def test_tp_fills_just_before_a_time_exit(tmp_path, portions, maker):
+    """時間到要平倉，撤止盈的前一刻止盈剛好成交：只能再平剩下的，不能平到另一張單。"""
+    from dataclasses import replace
+    sig = make_signal()
+    ex = Chaos()
+    tr, sink = opened(tmp_path, ex, [replace(sig, tps=sig.tps[:len(portions)], exit={"portions": portions}),
+                                     make_signal(interval="4H", risk=6.0)], maker_tp=maker)
+    a, b = tr.store.positions.values()
+    a["exit_at"], tid = 1, a["tp_ids"][0]
+    name = "cancel_order" if maker else "cancel_conditional"
+    real = getattr(ex, name)
+
+    def race(*args):
+        if args[-1] == tid and maker and ex.orders[tid]["status"] == "NEW":
+            ex.fill_limit(tid)
+        elif args[-1] == tid and tid in ex.algo:
+            ex.trigger("TAKE_PROFIT_MARKET", oid=tid)
+        return real(*args)
+    setattr(ex, name, race)
+    rounds(tr, 5)
+    assert list(tr.store.positions.values()) == [b] and mismatches(tr, ex) == []
+    assert tr.store.ledger[-1]["pnl"] > 0 and tr.store.ledger[-1]["pnl_source"] == "fills"
+
+
+def test_over_close_is_found_while_another_entry_is_pending(tmp_path):
+    """A 的止損多平到 B，同時 C 的限價進場剛成交還沒處理：C 的數量不能掩蓋 B 少掉的。"""
+    ex = Chaos()
+    tr, sink = opened(tmp_path, ex, two(), maker_tp=True)
+    a, b = tr.store.positions.values()
+    ex.partial(a["tp_ids"][0], 0.1)
+    o = FakeExchange.limit_order(ex, "XUSDT", "BUY", "LONG", "0.3", "96", "rest")
+    s = {**b, "pending": {"order": o["orderId"], "price": 96.0, "deadline": 9e12, "partial_at": 9e12, "resting": True,
+                          "qty_f": 0.5}, "remaining": 0.0, "fills": [], "stop_id": None, "tp_ids": []}
+    tr.store.positions["rest"] = s
+    ex.fill_limit(o["orderId"], 0.29)
+    ex.trigger("STOP_MARKET", oid=a["stop_id"])
+    rounds(tr)
+    assert b["remaining"] == pytest.approx(ex.pos[("XUSDT", "LONG")] - 0.29)
+
+
+def test_repeated_warning_is_kept_once(tmp_path):
+    """每輪都失敗時，同一句提醒不能一直接下去（超過 Telegram 長度上限會整則送不出去）。"""
+    from denny_quant.trader.bot import _warn
+    p = {}
+    for _ in range(50):
+        _warn(p, "甲")
+        _warn(p, "乙")
+    assert p["warn"] == "甲；乙"
 
 
 def run_chaos(tmp_path, seed, steps=25, rate=0.35, getrate=0.08, partial=0.1):

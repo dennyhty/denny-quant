@@ -168,7 +168,9 @@ def _portions(sig: Signal) -> tuple:
 
 def _warn(pos: dict, msg: str) -> None:
     """記一則這輪結束要推播的提醒；同一輪有兩則時都要留。"""
-    pos["warn"] = f"{pos['warn']}；{msg}" if pos.get("warn") else msg
+    old = pos.get("warn") or ""
+    if msg not in old:  # 一直失敗的話每輪都會來一次，同一句只留一次
+        pos["warn"] = f"{old}；{msg}" if old else msg
 
 
 def signal_from(d: dict) -> Signal:
@@ -1981,6 +1983,7 @@ class LiveBroker:
         止盈先撤（部分成交的先照實記）。分不清是誰的時候回 False，下一輪再看。"""
         if getattr(self, "_siblings", None) is None:  # 不在 manage 裡（剛進場）：不知道有沒有別張單
             return False
+        pos.pop("pending_close", None)  # 剛被 -2022 拒絕：沒有這張單
         before = pos["remaining"]
         self._cancel_tps(pos)
         if before - pos["remaining"] > pos["step"] / 2:
@@ -2001,16 +2004,18 @@ class LiveBroker:
         group = [s for s in group if s.get("pending") or s["remaining"] > s["step"] / 2]
         if not group:
             return 0.0
-        live = self.client.positions().get((group[0]["symbol"], group[0]["side"]), 0.0)
-        self.begin_step()
         want = 0.0
-        for s in group:
-            if s.get("pending"):  # 限價進場還沒結束（日線吞沒可能掛很久）：只算已經成交的部分
+        for s in group:  # 限價進場還沒結束（日線吞沒可能掛很久）：只算已經成交的。要在查倉位之前查，中間剛好成交才不會多算
+            if s.get("pending"):
                 if s["pending"].get("canceled"):
                     return None
                 want += float(self.client.order_by_id(s["symbol"], s["pending"]["order"]).get("executedQty") or 0)
+        live = self.client.positions().get((group[0]["symbol"], group[0]["side"]), 0.0)
+        self.begin_step()
+        for s in group:
+            if s.get("pending"):
                 continue
-            if any(s.get(k) for k in ("stop_unknown", "stop_try", "stale_stops", "stale_filled", "pending_tp",
+            if any(s.get(k) for k in ("pending_close", "stop_unknown", "stop_try", "stale_stops", "stale_filled", "pending_tp",
                                       "tp_try")):
                 return None
             if s.get("stop_id") is not None and not self._is_open(s, s["stop_id"]):
@@ -2119,6 +2124,13 @@ class LiveBroker:
         """時間出場、EMA 出場：先撤止盈，市價平掉剩下的；止損留到平倉成功後才由 finish 撤，平不掉時倉位才有保護。"""
         pos["close_retry"] = True  # 中途斷線也要幾秒後重試
         self._cancel_tps(pos)
+        for n in range(pos["tps_hit"], len(pos.get("tp_ids") or [])):  # 撤單前剛好成交的：下一輪先記帳再平，不然會多平到別張單
+            oid = pos["tp_ids"][n]
+            if oid is None or str(n) in pos.get("tp_early", {}):
+                continue
+            if self.tp_status(pos, oid)[0] != "gone":
+                raise RuntimeError(f"TP{n + 1} 撤單前剛好成交，先記帳，幾秒後再平剩下的")
+            pos["tp_ids"][n] = None
         # 結果不明的止損可能已經掛上、甚至成交了：先查清楚，不然市價平掉的會是同幣同向另一張單的數量
         self._resolve_stop_try(pos)
         self._drop_stale(pos)
@@ -2276,7 +2288,7 @@ class LiveBroker:
             return
         # 其他單可能也剛成交、還沒處理：倉位變少不一定是被多平，不自己猜，等它們處理完再對（_recheck）
         try:
-            short = self._shortfall(others)
+            short = self._shortfall([*others, *(s for s in siblings if s.get("pending"))])
         except Exception as e:
             print(f"{pos['symbol']} 查倉位失敗: {e}", flush=True)
             short = None
