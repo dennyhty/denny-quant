@@ -1590,13 +1590,32 @@ class LiveBroker:
             order = self.client.market_order(sig.symbol, buy, ps, qty, cid)
         except OrderUnknown as e:
             raise EntryUnknown(f"{e}。{self._unknown_text(sig.symbol, ps, cid)}") from e
+        for _ in range(3):  # 查單時可能還沒成交完：等到最後結果，才知道實際數量
+            if str(order.get("status") or "").upper() not in ("NEW", "PARTIALLY_FILLED"):
+                break
+            time.sleep(1)
+            try:
+                order = self.client.order(sig.symbol, cid)
+            except Exception as e:
+                print(f"{sig.symbol} 查市價進場單失敗: {e}", flush=True)
         filled = float(order.get("executedQty") or 0)
-        entry = float(order.get("avgPrice") or 0) or self.client.price(sig.symbol)
+        entry = float(order.get("avgPrice") or 0)
+        if not entry:
+            try:
+                entry = self.client.price(sig.symbol)
+            except Exception as e:  # 已經成交了：不能因為查價失敗就丟下倉位，先用訊號價算止損
+                if filled <= 0:
+                    raise
+                print(f"{sig.symbol} 查價失敗，進場價先用訊號價: {e}", flush=True)
+                entry = sig.price
         if filled <= 0:
             if str(order.get("status") or "").upper() in ("NEW", "PARTIALLY_FILLED"):  # 查單時還沒成交完
                 raise EntryUnknown(f"市價單狀態 {order.get('status')}。{self._unknown_text(sig.symbol, ps, cid)}")
             raise RuntimeError(f"市價單沒有成交：{order}")
         pos = self._new_pos(sig, f, tag, entry, warn)
+        if int(round(filled / f.step)) < len(_portions(sig)) + 1 \
+                and str(order.get("status") or "").upper() in ("NEW", "PARTIALLY_FILLED"):
+            raise EntryUnknown(f"市價單還沒成交完（{filled:g}）。{self._unknown_text(sig.symbol, ps, cid)}")
         if int(round(filled / f.step)) < len(_portions(sig)) + 1:  # 盤口太薄只成交幾個最小單位：分不出止盈，平掉
             try:
                 self._abandon(pos, sig, filled, entry, [order.get("orderId")])
@@ -1770,10 +1789,12 @@ class LiveBroker:
                 return
         elif rest_steps > 0:
             buy = "BUY" if sig.direction > 0 else "SELL"
+            # 上一輪可能送過、結果不明：先查單，不重複下單。查詢失敗要往外丟（下一輪再查），不能當成「市價下不了」而放棄
+            chase = self._lookup(self.client.order, pos["symbol"], f"{pos['tag']}e")
             try:
-                # check_first：上一輪送過但結果不明的話先查單，不重複下單
-                chase = self.client.market_order(pos["symbol"], buy, pos["side"], fmt(rest_steps * pos["step"], pos["step"]),
-                                                 f"{pos['tag']}e", check_first=True)
+                if chase is None:
+                    chase = self.client.market_order(pos["symbol"], buy, pos["side"],
+                                                     fmt(rest_steps * pos["step"], pos["step"]), f"{pos['tag']}e")
             except OrderUnknown as e:
                 raise EntryUnknown(f"{e}。{self._unknown_text(pos['symbol'], pos['side'], pos['tag'] + 'e')}") from e
             except BinanceError as e:
@@ -1996,9 +2017,9 @@ class LiveBroker:
                 pos.pop("pending_close", None)
                 pos["close_n"] = n + 1
             raise RuntimeError(f"市價平倉只成交 {done:g}，還剩 {pos['remaining']:g}")
+        price = float(r.get("avgPrice") or 0) or self.client.price(pos["symbol"])  # 查價失敗時 pending_close 要留著
         pos.pop("pending_close", None)
         pos.pop("close_retry", None)
-        price = float(r.get("avgPrice") or 0) or self.client.price(pos["symbol"])
         pos["fills"].append([pos["remaining"], price])
         pos["remaining"] = 0.0
         if r.get("orderId"):
@@ -2267,6 +2288,8 @@ class LiveBroker:
         （之後全部成交的止盈照常由 manage 的止盈迴圈記帳，這裡不重複記）。"""
         self._adopt_tps(pos)
         tps = list(pos.get("tp_ids") or [])
+        if not any(tps):  # 沒有止盈：不必查掛單，查詢失敗會擋住平倉
+            return
         if pos.get("tp_kind") != "limit":
             ids = self.open_ids(pos["symbol"])
             for oid in tps:
