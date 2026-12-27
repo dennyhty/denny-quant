@@ -39,7 +39,7 @@ systemctl enable --now binance-trader@paper
 journalctl -u binance-trader@paper -f      # 看即時紀錄，Ctrl+C 離開
 ```
 
-要推 Telegram 的話，把 Bot Token 和 Chat ID 寫進 `/home/trader/trader.env`（見第 3 步，同一個檔案）。
+要推 Telegram 的話，把 Bot Token 和 Chat ID 寫進 `/home/trader/trader.env`（見第 3 步，同一個檔案）。2026-12-27 起測試網停用（Denny：只專注實盤）：`--mode testnet` 啟動後只閒置，不送單、不連幣安、不推 Telegram；測試網既有持倉和掛單不動。要恢復在 trader.env 設 `TRADER_TESTNET=1` 再重啟。實盤照舊。
 紀錄在 `/home/trader/denny-quant/trader_state/paper.json`。
 
 ## 3. 測試網

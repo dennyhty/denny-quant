@@ -297,21 +297,26 @@ class Notifier:
     MAX_QUEUE = 200
     FLUSH_WAIT = 30.0
 
-    def __init__(self, prefix: str, token: str = "", chat_id: str = "", sink=None):
+    def __init__(self, prefix: str, token: str = "", chat_id: str = "", sink=None, alerts_only: bool = False):
         self.prefix, self.token, self.chat_id = prefix, token, chat_id
+        # alerts_only：一般通知（進場、止盈、平倉…）只印紀錄、不送 Telegram；只有 alert() 送出的警報照送（測試網用）
+        self.alerts_only = alerts_only
         self.sink = sink  # 測試用：收集訊息
         self._q: queue.Queue = queue.Queue(self.MAX_QUEUE)
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._atexit = False
 
-    def __call__(self, text: str) -> None:
+    def __call__(self, text: str, alert: bool = False) -> None:
         msg = f"［{self.prefix}］{text}"
         print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
         if self.sink is not None:
             self.sink.append(msg)
-        elif self.token and self.chat_id:
+        elif self.token and self.chat_id and (alert or not self.alerts_only):
             self._enqueue(msg)
+
+    def alert(self, text: str) -> None:
+        self(text, alert=True)
 
     def _enqueue(self, msg: str) -> None:
         with self._lock:
@@ -350,7 +355,8 @@ class Outage:
     Telegram 不在幣安上，所以幣安封鎖期間也推得出去。"""
 
     def __init__(self, label: str, notify, grace: float = OUTAGE_GRACE):
-        self.label, self.notify, self.grace = label, notify, grace
+        self.label, self.grace = label, grace
+        self.notify = getattr(notify, "alert", notify)  # 警報走 alert()：測試網只推警報時照送
         self.since: float | None = None
         self.reason = ""
         self.alerted = False

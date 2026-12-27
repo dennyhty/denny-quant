@@ -70,8 +70,8 @@ jobs:
           else
             echo '{"books":{}}' > trader_new.json; echo "還沒有自動交易紀錄"
           fi
-          # 網站只公開實盤（Denny 2026-12-27）：測試網、紙上交易的紀錄留在 VPS，不放進部署出去的檔案
-          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); d['books']={k:v for k,v in d['books'].items() if k=='live'}; json.dump(d,open(sys.argv[1],'w'),ensure_ascii=False)" trader_new.json
+          # 網站只公開實盤、只顯示 R 不顯示金額（Denny 2026-12-27）：測試網、紙上交易和所有 USDT 金額留在 VPS，不放進部署出去的檔案
+          python3 scripts/sanitize_trader_feed.py trader_new.json
           mv trader_new.json site/data/trader.json
       # 只記錄不下單的影子紀錄（市值前 200 名裡實盤不會做的維加斯訊號，shadow_snapshot.py）。
       # 上一份和其他紀錄一樣從目前的網站接著用（只有 404 才從頭開始，其他錯誤就不部署，免得紀錄被清空）；

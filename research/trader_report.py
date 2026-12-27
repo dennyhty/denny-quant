@@ -62,7 +62,7 @@ def stats(rows: list[dict]) -> dict:
     mean = sum(r) / n
     sd = math.sqrt(sum((v - mean) ** 2 for v in r) / (n - 1)) if n > 1 else float("nan")
     out = {"trades": n, "win_rate": sum(v > 0 for v in r) / n, "mean_r": mean, "sum_r": sum(r),
-           "pnl_usdt": sum(x.get("pnl", 0.0) for x in rows), "se": sd / math.sqrt(n) if n > 1 else float("nan")}
+           "se": sd / math.sqrt(n) if n > 1 else float("nan")}
     out["se_day"], out["days"] = day_cluster_se(rows)
     for side in ("LONG", "SHORT"):
         sub = [x["r"] for x in rows if x["side"] == side]
@@ -106,7 +106,7 @@ def build(feed: dict, window: str, now_ms: float | None = None) -> dict:
             notes.append(f"維加斯累積 {vegas_st['trades']} 筆（{vegas_st['days']} 個平倉日）每筆 {vegas_st['mean_r']:+.3f}R，"
                          f"比回測 {BASELINE_R:+.3f}R 低超過 2 個標準誤（按日分群，降級提醒，只通知）")
         books[name] = {"window": stats(rows), "all_time": allst, "by_strategy": by_strategy, "open_positions": len(b.get("positions", [])),
-                       "open": [{k: p.get(k) for k in ("symbol", "interval", "side", "entry", "stop", "tps_hit", "unrealized_r", "unrealized_pnl") if k in p}
+                       "open": [{k: p.get(k) for k in ("symbol", "interval", "side", "entry", "stop", "tps_hit", "unrealized_r") if k in p}
                                 for p in b.get("positions", [])],
                        "notes": notes, "processed": b.get("processed")}
     return {"window": window, "generated": feed.get("generated"), "baseline": {"mean_r": BASELINE_R, "win_rate": BASELINE_WIN}, "books": books}
@@ -119,7 +119,7 @@ def to_md(rep: dict) -> str:
         w, a = b["window"], b["all_time"]
         lines.append(f"## {name}")
         if w["trades"]:
-            lines.append(f"- 期間：{w['trades']} 筆已平倉，勝率 {w['win_rate']:.0%}，每筆 {w['mean_r']:+.3f}R，合計 {w['sum_r']:+.2f}R（{w['pnl_usdt']:+.2f} USDT）；"
+            lines.append(f"- 期間：{w['trades']} 筆已平倉，勝率 {w['win_rate']:.0%}，每筆 {w['mean_r']:+.3f}R，合計 {w['sum_r']:+.2f}R；"
                          f"多 {w['long']['trades']} 筆、空 {w['short']['trades']} 筆")
         else:
             lines.append("- 期間：沒有已平倉的單")
