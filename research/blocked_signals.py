@@ -52,7 +52,7 @@ def signal_r(entry: float, side: int, events: dict) -> tuple[float | None, str]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--since", default="2026-11-19")
-    ap.add_argument("--book", default="live", choices=["live", "testnet"])
+    ap.add_argument("--book", default="live", choices=["live"])
     a = ap.parse_args()
     since = int(datetime.fromisoformat(a.since).replace(tzinfo=timezone.utc).timestamp() * 1000)
     notes, books = fetch("notifications.json"), fetch("trader.json")["books"][a.book]
