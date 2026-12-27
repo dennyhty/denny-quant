@@ -18,7 +18,7 @@
   const sideTag = (s) => `<span class="side ${s}">${s === "LONG" ? "做多" : "做空"}</span>`;
   const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
 
-  const MODE_LABEL = { testnet: "測試網", paper: "紙上交易", live: "實盤" };
+  const MODE_LABEL = { live: "實盤" };
   const STATUS_CLASS = { live: "st-live", observe: "st-observe", keep: "st-keep", pending: "st-pending", rejected: "st-rejected", info: "st-info" };
 
   let page = "signals";
@@ -130,12 +130,12 @@
 
   function renderTrader(el) {
     const books = trader.books || {};
-    // 紙上交易（paper）的紀錄 VPS 上照樣保留（之後判斷策略用），網站不顯示（Denny 2026-10-20）
-    const modes = ["live", "testnet"].filter((m) => books[m]);
+    // 網站只顯示實盤（Denny 2026-12-27：測試網、紙上交易的紀錄 VPS 上照樣保留，網站不顯示）
+    const modes = ["live"].filter((m) => books[m]);
     if (!modes.length) {
       el.innerHTML = `<div class="panel">
         <h3>還沒有自動交易紀錄</h3>
-        <p class="muted">VPS 上的自動交易程式（binance-trader@testnet）把紀錄存在 VPS 上，網站要經由
+        <p class="muted">VPS 上的自動交易程式（binance-trader@live）把紀錄存在 VPS 上，網站要經由
         <code>deploy/trader_feed.py</code> 才拿得到。照 <code>docs/website.md</code> 在 VPS 開好 feed、把網址存成
         GitHub secret <code>TRADER_FEED_URL</code> 後，下一次網站更新（每 15 分鐘）這裡就會出現實際成交、持倉和資金曲線。</p>
       </div>`;
@@ -155,12 +155,10 @@
     const hbBad = hb && (!hb.last_loop || (trader.generated || Date.now()) - hb.last_loop > 600e3 || hb.problem);
     const hbText = hb ? `<span class="${hbBad ? "chip warn-chip" : ""}">交易程式最後回報：${hb.last_loop ? tw(hb.last_loop) : "—"}${hb.problem ? "（" + h(hb.problem) + "）" : ""}</span>` : "";
     el.innerHTML = `
-      <div class="seg small">${modes.map((m) => `<button data-mode="${m}" class="${m === mode ? "on" : ""}">${MODE_LABEL[m]}</button>`).join("")}</div>
       <div class="panel">
         <div class="row-between"><h3>幣安${MODE_LABEL[mode]}</h3>
           <span class="chip ${stale ? "warn-chip" : ""}">${stale ? "紀錄超過 3 小時沒更新" : "運作中"}${b.paused ? "・已暫停開新倉" : ""}</span></div>
-        <p class="muted">紀錄更新 ${b.updated ? tw(b.updated) : "—"}・最後掃描的 K 線收盤 ${lastScan ? tw(lastScan) : "—"}（台北時間）${hbText ? "・" + hbText : ""}
-        ${mode === "testnet" ? "・測試網是假資金，成交價和流動性跟正式站不完全一樣" : ""}</p>
+        <p class="muted">紀錄更新 ${b.updated ? tw(b.updated) : "—"}・最後掃描的 K 線收盤 ${lastScan ? tw(lastScan) : "—"}（台北時間）${hbText ? "・" + hbText : ""}</p>
         ${tiles([
           ["已平倉", `${st.n} 筆`],
           ["勝率", pctOf(st.win), "", ref ? `回測 ${pctOf(ref.win_rate, 0)}` : ""],
