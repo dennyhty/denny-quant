@@ -166,6 +166,19 @@ def _portions(sig: Signal) -> tuple:
     return (0.25, 0.25, 0.25) if p is None else tuple(p)
 
 
+class PlannedExit(RuntimeError):
+    """要移止損但價格已越過新價位（-2021），照計畫改市價平倉：不是故障，推播不寫「管理失敗」。
+    done=False：還沒平完，但交易所上有止損、幾秒後會再平。流程和其他錯誤一樣（下一輪結算或重試）。"""
+
+    def __init__(self, text: str, done: bool):
+        super().__init__(text)
+        self.done = done
+
+
+class PartialClose(RuntimeError):
+    """市價平倉只成交一部分（盤口太薄）。"""
+
+
 def _warn(pos: dict, msg: str) -> None:
     """記一則這輪結束要推播的提醒；同一輪有兩則時都要留。"""
     old = pos.get("warn") or ""
@@ -891,10 +904,12 @@ class Trader:
                     self.store.save()
                     self._manage_out.fail(self._ban_text(t, e), t)
                     return
-                msg = f"{_pair(pos['symbol'])} {_pslot(pos)} 管理失敗：{e}"
+                planned = isinstance(e, PlannedExit)
+                msg = f"{_pair(pos['symbol'])} {_pslot(pos)}{'：' if planned else ' 管理失敗：'}{e}"
                 if isinstance(e, BinanceError):
                     msg += f"（程式記錄剩 {pos.get('remaining'):g}，止損 {pos.get('stop'):.6g}）"
-                failed = failed or msg
+                if not (planned and e.done):  # 已經平完就不算這輪失敗；沒平完的要算，卡太久才會提醒
+                    failed = failed or msg
                 if pos.get("last_error") != msg:  # 同樣的錯誤只推一次
                     pos["last_error"] = msg
                     self.notify(msg)
@@ -2016,7 +2031,7 @@ class LiveBroker:
             if done > pos["step"] / 2 or str(r.get("status") or "").upper() in DEAD:
                 pos.pop("pending_close", None)
                 pos["close_n"] = n + 1
-            raise RuntimeError(f"市價平倉只成交 {done:g}，還剩 {pos['remaining']:g}")
+            raise PartialClose(f"市價平倉只成交 {done:g}，還剩 {pos['remaining']:g}")
         price = float(r.get("avgPrice") or 0) or self.client.price(pos["symbol"])  # 查價失敗時 pending_close 要留著
         pos.pop("pending_close", None)
         pos.pop("close_retry", None)
@@ -2215,12 +2230,19 @@ class LiveBroker:
                     self._close_rest(pos, f"m{version}")
                 except Exception as e3:
                     protected = bool(old) or self._backup_stop(pos)
-                    raise self._close_failed(pos, f"止損移不到 {price:.6g}（{err}）", e3, protected) from e3
+                    why = f"價格已越過要移到的止損 {price:.6g}" if err.code == -2021 else f"止損移不到 {price:.6g}（{err}）"
+                    out = self._close_failed(pos, why, e3, protected)
+                    thin = isinstance(e3, PartialClose) or getattr(e3, "code", None) == -4131  # 盤口太薄；其他原因仍是故障
+                    if err.code == -2021 and protected and thin:
+                        out = PlannedExit(str(out), done=False)
+                    raise out from e3
                 pos["stop"], pos["stop_version"] = price, version
                 pos.pop("stop_want", None)
                 if old:
                     self.client.cancel_conditional(old)
                 pos["stop_id"] = None
+                if err.code == -2021:
+                    raise PlannedExit(f"價格已越過要移到的止損 {price:.6g}，已直接市價平掉剩下的", done=True)
                 raise RuntimeError(f"止損移不上去，已市價平倉：{err}")
         # 新止損一掛上就記錄：記錄永遠等於交易所上最新的那張。舊的撤不掉就列入待撤，每輪再撤
         pos["stop_id"], pos["stop"], pos["stop_version"] = new, price, version
