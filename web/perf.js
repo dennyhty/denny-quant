@@ -117,14 +117,13 @@
   // 幣安自動交易
   function traderStats(ledger) {
     const r = ledger.map((x) => x.r || 0);
-    const pnl = ledger.map((x) => x.pnl || 0);
     const wins = r.filter((x) => x > 0), losses = r.filter((x) => x <= 0);
     let cum = 0, peak = 0, dd = 0;
     for (const x of r) { cum += x; peak = Math.max(peak, cum); dd = Math.min(dd, cum - peak); }
     const sl = losses.reduce((a, b) => a + b, 0);
     return {
       n: r.length, win: r.length ? wins.length / r.length : null, avg: r.length ? cum / r.length : null, total: cum,
-      pnl: pnl.reduce((a, b) => a + b, 0), pf: sl < 0 ? wins.reduce((a, b) => a + b, 0) / -sl : null, dd,
+      pf: sl < 0 ? wins.reduce((a, b) => a + b, 0) / -sl : null, dd,
     };
   }
 
@@ -164,7 +163,6 @@
           ["勝率", pctOf(st.win), "", ref ? `回測 ${pctOf(ref.win_rate, 0)}` : ""],
           ["平均每筆", sgn(st.avg, 3, "R"), cls(st.avg), ref ? `回測 ${sgn(ref.avg_r, 3, "R")}` : ""],
           ["累計", sgn(st.total, 2, "R"), cls(st.total)],
-          ["已實現損益", sgn(st.pnl, 2, " U"), cls(st.pnl)],
           ["獲利因子", num(st.pf), "", ref ? `回測 ${num(ref.profit_factor)}` : ""],
           ["最大回撤", sgn(st.dd, 2, "R"), cls(st.dd)],
           ["持倉", `${open.length} 張`],
@@ -212,9 +210,9 @@
   function closedTable(list) {
     if (!list.length) return `<p class="muted">還沒有平倉的單。</p>`;
     const rows = list.map((x) => `<tr><td><b>${h(coin(x.symbol))}</b> <span class="chip">${h(x.interval)}</span>${stratChip(x)}</td><td>${sideTag(x.side)}</td>
-      <td class="num ${cls(x.r)}">${sgn(x.r, 2, "R")}</td><td class="num ${cls(x.pnl)}">${sgn(x.pnl, 3)}</td>
+      <td class="num ${cls(x.r)}">${sgn(x.r, 2, "R")}</td>
       <td class="muted">${x.closed ? tw(x.closed) : ""}</td></tr>`).join("");
-    return `<div class="tbl"><table><thead><tr><th>幣</th><th>方向</th><th>R</th><th>USDT</th><th>平倉</th></tr></thead>
+    return `<div class="tbl"><table><thead><tr><th>幣</th><th>方向</th><th>R</th><th>平倉</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
   }
 

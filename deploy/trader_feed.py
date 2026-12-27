@@ -59,11 +59,10 @@ def position(p: dict, prices: dict) -> dict:
     qty = float(p.get("qty_f") or 0)
     hits = tps_hit(p)
     out = {k: p.get(k) for k in ("id", "symbol", "interval", "side", "entry", "stop", "tps", "opened",
-                                 "risk_usdt", "base_usdt", "risk_mult")}
+                                 "risk_mult")}
     out["strategy"] = p.get("strategy") or "vegas_trend"  # 舊狀態檔的單沒有這欄，都是維加斯
     if p.get("pending"):
         out["pending"] = True  # 限價單還在等成交（日線吞沒最多等 3 天），還沒有倉位
-    out["qty"] = qty
     out["tps_hit"] = hits
     out["signal_time"] = (p.get("signal") or {}).get("time")
     mark = prices.get(p["symbol"])
@@ -75,7 +74,6 @@ def position(p: dict, prices: dict) -> dict:
             part = sum(0.25 * qty * d * (t - p["entry"]) for t in (p.get("tps") or [])[:hits])
             rest = qty * max(0.0, 1 - 0.25 * hits) * d * (mark - p["entry"])
         out["mark"] = mark
-        out["pnl_est"] = part + rest
         out["r_est"] = (part + rest) / p["base_usdt"]
     return out
 
@@ -110,7 +108,7 @@ def build(state_dir: Path) -> dict:
             "positions": [position(p, prices or {}) for p in data.get("positions", {}).values()],
             "skipped": data.get("skipped", {}),  # 沒開單的原因（資金費率、已有持倉、暫停…），網站標在訊號上
             "pool": data.get("pool", []),        # 實盤掃描的幣，不在裡面的訊號網站標「不在實盤幣池」
-            "ledger": [{**{k: x.get(k) for k in ("id", "symbol", "interval", "side", "opened", "closed", "pnl", "r")},
+            "ledger": [{**{k: x.get(k) for k in ("id", "symbol", "interval", "side", "opened", "closed", "r")},
                         "strategy": x.get("strategy") or "vegas_trend"}  # 舊紀錄沒有策略欄，都是維加斯
                        for x in data.get("ledger", [])],
         }
