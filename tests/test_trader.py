@@ -2421,3 +2421,21 @@ def test_shrunk_tp_is_replaced_when_price_came_back(tmp_path):
     tr.step_manage(T0 + pd.Timedelta(minutes=31))
     assert pos["tps_hit"] == 1 and pos["remaining"] == pytest.approx(pos["qty_f"] - want)
     assert ex.positions()[("XUSDT", "LONG")] == pytest.approx(pos["remaining"])
+
+
+def test_testnet_mode_is_idle_without_opt_in(monkeypatch, capsys):
+    """測試網停用：不設 TRADER_TESTNET=1 就只閒置，不建任何連線；實盤不受影響。"""
+    import binance_trader as bt
+
+    class Stop(Exception):
+        pass
+
+    def fake_sleep(_):
+        raise Stop
+
+    monkeypatch.delenv("TRADER_TESTNET", raising=False)
+    monkeypatch.setattr(bt.time, "sleep", fake_sleep)
+    monkeypatch.setattr(bt, "BinanceFutures", lambda *a, **k: (_ for _ in ()).throw(AssertionError("不該連幣安")))
+    with pytest.raises(Stop):
+        bt.main(["--mode", "testnet"])
+    assert "測試網已停用" in capsys.readouterr().out

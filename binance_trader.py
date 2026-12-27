@@ -140,6 +140,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--check", action="store_true", help="上線前唯讀檢查（testnet / live）：不下單、不改設定、不推 Telegram，然後結束")
     ap.add_argument("--once", action="store_true", help="只跑一輪（測試用）")
     a = ap.parse_args(argv)
+    if a.mode == "testnet" and not a.check and os.environ.get("TRADER_TESTNET") != "1":
+        # 2026-12-27 Denny：只專注實盤，測試網停止送單。systemd 設 Restart=always，結束會被一直重啟，所以閒置著不碰任何 API、不推 Telegram。
+        # 測試網的持倉和掛單不動（不平倉、不撤單）。要恢復：在 trader.env 設 TRADER_TESTNET=1 再重啟。
+        print("測試網已停用（TRADER_TESTNET=1 才會啟動）；不送單、不連幣安、不推 Telegram，閒置中", flush=True)
+        while True:
+            time.sleep(3600)
 
     if a.mode == "live" and os.environ.get("TRADER_ALLOW_LIVE") != "1":
         print("正式帳戶要先設 TRADER_ALLOW_LIVE=1（請先在測試網跑過）", file=sys.stderr)
