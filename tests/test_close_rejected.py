@@ -225,3 +225,57 @@ def test_failed_replacement_of_missing_stop_retries_soon_without_duplicates(tmp_
         ex.conditional_order = real
     tr.step_manage(NOW)
     assert [o["algoId"] for o in ex.stops()] == [pos["stop_id"]] and tr._urgent == 0
+
+
+# 2026-12-27 測試網 UNI、AVAX：價格已越過新止損、照計畫市價平倉，推播卻寫「管理失敗」
+def test_planned_exit_is_not_reported_as_a_failure(tmp_path):
+    ex, tr, sink, pos = opened(tmp_path)
+    two_tps_then_back(ex)
+    tr.step_manage(NOW)
+    assert not ex.positions() and tr._urgent == 1        # 已平掉，幾秒後結算
+    assert "已越過要移到的止損 104" in sink[-1] and "已直接市價平掉" in sink[-1]
+    assert tr._manage_out.since is None                  # 不算這輪失敗
+    tr.step_manage(NOW)
+    assert not tr.store.positions and not ex.algo
+    assert not any("管理失敗" in m or "-2021" in m for m in sink)
+
+
+def test_partly_filled_planned_exit_says_the_stop_is_still_there(tmp_path):
+    ex, tr, sink, pos = opened(tmp_path)
+    two_tps_then_back(ex)
+    ex.close = 0.1
+    tr.step_manage(NOW)
+    assert "管理失敗" not in sink[-1] and "止損暫時留在" in sink[-1] and "自動重試" in sink[-1]
+    assert ex.stops() and tr._manage_out.since is not None   # 還沒平完：卡太久仍要提醒
+
+
+def test_real_failures_are_still_reported_as_failures(tmp_path):
+    ex, tr, sink, pos = opened(tmp_path)
+    two_tps_then_back(ex)
+    ex.cancel_conditional(pos["stop_id"])                # 沒有止損、又平不掉
+    ex.px, ex.close = 95.0, "reject"
+    tr.step_manage(NOW)
+    assert "管理失敗" in sink[-1] and "目前沒有止損" in sink[-1]
+
+
+def test_stop_rejected_for_another_reason_is_a_failure(tmp_path):
+    ex, tr, sink, pos = opened(tmp_path)
+    ex.px = 104.0
+    ex.trigger("TAKE_PROFIT_MARKET", 0)
+
+    def refuse(*a, **k):
+        raise BinanceError(400, -1111, "precision")
+    ex.conditional_order = refuse
+    tr.step_manage(NOW)
+    assert not ex.positions() and "管理失敗：止損移不上去，已市價平倉" in sink[-1] and "-1111" in sink[-1]
+
+
+def test_close_failing_for_another_reason_is_still_a_failure(tmp_path):
+    ex, tr, sink, pos = opened(tmp_path)
+    two_tps_then_back(ex)
+
+    def denied(*a, **k):
+        raise BinanceError(401, -2015, "Invalid API-key, IP, or permissions for action")
+    ex.market_order = denied
+    tr.step_manage(NOW)
+    assert ex.stops() and "管理失敗" in sink[-1] and "-2015" in sink[-1]
