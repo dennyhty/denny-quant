@@ -14,10 +14,10 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import shutil
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -27,6 +27,7 @@ from denny_quant.binance_public import from_binance, universe
 from denny_quant.universe import monthly_top
 from denny_quant.signals import ledger as ledger_mod
 from denny_quant.signals.engine import Engine
+from denny_quant.static_site import write_static
 from signal_server import _sanitize
 
 CHART_INTERVALS = ["15M", "60M", "4H", "1D"]
@@ -49,31 +50,23 @@ def main() -> int:
     p.add_argument("--previous-state", help="上一次的 state.json；這次 K 線沒抓到的（幣, 週期）沿用裡面的訊號")
     p.add_argument("--max-failed", type=float, default=0.5,
                    help="K 線抓不到的（幣, 週期）超過這個比例（大概是幣安整個連不上）就不輸出，網站保留上一版")
+    p.add_argument("--static-only", action="store_true",
+                   help="不掃描，只把 web/、reports/ 換成最新的，data/ 沿用 --out 裡現有的（網頁改版的快速部署）")
     args = p.parse_args()
 
     out = Path(args.out)
     data = out / "data"
+    if args.static_only:
+        # 只換網頁本身（web/、reports/），不掃描；資料沿用 --out 裡現有的 data/（上一次部署的網站）
+        if not data.is_dir():
+            print("--static-only 需要 --out 裡已經有上一次的 data/", file=sys.stderr)
+            return 1
+        write_static(Path(args.web), out)
+        print(f"只更新網頁，資料沿用 {data}", file=sys.stderr)
+        return 0
     if out.exists():
         shutil.rmtree(out)
-    shutil.copytree(args.web, out)
-    # 策略研究頁讀的報告原文（reports/*.md）
-    if Path("reports").is_dir():
-        shutil.copytree("reports", out / "reports")
-    # 每次部署給 app.js、style.css 加上版本號，瀏覽器才不會拿舊的頁面配新的程式（或反過來）
-    # 版本號用網頁原始檔的內容算，網頁沒改就不變（一直開著的分頁只在真的改版時才重新載入）
-    digest = hashlib.sha256()
-    for f in sorted(Path(args.web).rglob("*")):
-        if f.is_file():
-            digest.update(str(f.relative_to(args.web)).encode() + f.read_bytes())
-    version = digest.hexdigest()[:12]
-    index = out / "index.html"
-    index.write_text(index.read_text().replace('src="app.js"', f'src="app.js?v={version}"')
-                     .replace('src="perf.js"', f'src="perf.js?v={version}"')
-                     .replace('href="style.css"', f'href="style.css?v={version}"'))
-    data.mkdir(parents=True)
-    # 一直開著的分頁會用 data/version.json 發現網站改版，自己重新載入，不會繼續跑舊程式
-    (data / "version.json").write_text(json.dumps({"version": version}))
-    (out / ".nojekyll").write_text("")
+    write_static(Path(args.web), out)
     try:
         prev_state = json.loads(Path(args.previous_state).read_text()) if args.previous_state else {}
     except Exception:
@@ -105,7 +98,9 @@ def main() -> int:
         for s in symbols:
             for iv in args.intervals:
                 engine.scanned.setdefault(f"{s}|{iv}", prev_state["updated"])
+    t0 = time.time()
     engine.scan_once()
+    print(f"計時：掃描 {time.time() - t0:.0f} 秒（{len(symbols)} 個幣 × {len(args.intervals)} 個週期）", file=sys.stderr)
     if engine.failed:
         sample = sorted(set(engine.errors.values()))[:3]
         print(f"注意：{len(engine.failed)} 組 K 線重試後仍抓不到，沿用上一次的 {engine.carried} 個訊號。"
@@ -136,8 +131,10 @@ def main() -> int:
         (sym, iv), (strat, bars) = job
         write_json(data / "chart" / f"{sym}_{iv}.json", engine.chart(sym, iv, strat, bars))
 
+    t0 = time.time()
     with ThreadPoolExecutor(engine.workers) as ex:
         list(ex.map(write_chart, charts.items()))
+    print(f"計時：圖表 {time.time() - t0:.0f} 秒", file=sys.stderr)
     print(f"{len(state['signals'])} 個訊號，{len(pairs)} 個幣的圖表，輸出到 {out}", file=sys.stderr)
     return 0
 
