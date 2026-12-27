@@ -198,9 +198,11 @@ def main(argv: list[str]) -> int:
             stream = UserStream(venue, url_templates(testnet=a.mode == "testnet"))
     filters = parse_filters(venue.exchange_info())
     # Telegram 只推測試網和實盤的訊息；紙上交易只寫紀錄（Denny 2026-11-06）
+    # 2026-12-27 起測試網的一般通知（進場、止盈、平倉…）不推，只留紀錄；警報（Outage）照推，去留等 Denny 決定
     tg = a.mode != "paper"
     notify = Notifier(LABEL[a.mode], os.environ.get("TELEGRAM_BOT_TOKEN", "") if tg else "",
-                      os.environ.get("TELEGRAM_CHAT_ID", "") if tg else "")
+                      os.environ.get("TELEGRAM_CHAT_ID", "") if tg else "",
+                      alerts_only=a.mode == "testnet")
     if a.mode == "live":  # 實盤啟動推一則：確認權益、資金上限和風險設定是不是照預期
         try:
             eq = f"{broker.equity(None):,.2f}"
