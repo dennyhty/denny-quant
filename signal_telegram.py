@@ -14,13 +14,13 @@ import urllib.parse
 import urllib.request
 
 SITE_URL = "https://dennyhty.github.io/denny-quant/"
-MAX_MESSAGES = 30
+MAX_MESSAGES = 30  # 一次最多送幾則，避免洗版；其餘請看網站
 
 
 def trade_url(pos_id: str) -> str:
     """單一張單的網址：網站收到 #t=<持倉 id> 會打開那張單（持倉 id 格式 LTCUSDT|2H|LONG|1798365600，後面可能多一段策略名）。
     網址只放持倉 id，不放金額。"""
-    return f"{SITE_URL}#t={urllib.parse.quote(pos_id, safe='')}"  # 一次最多送幾則，避免洗版；其餘請看網站
+    return f"{SITE_URL}#t={urllib.parse.quote(pos_id, safe='')}"
 
 
 def send(messages: list, token: str, chat_id: str) -> tuple[int, int]:

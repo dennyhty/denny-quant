@@ -782,6 +782,8 @@ function openTrade() {
   if (done) body = `已平倉，結果 ${fmtR(done.r)}，${esc(fmtTime(done.closed, false))} 結束。${gone}，完整紀錄在<a href="#perf">績效</a>。`;
   else if (held) body = `持倉中${held.pending ? "（限價單還沒成交）" : ""}。${gone}，目前持倉在<a href="#perf">績效</a>。`;
   else if (skipped) body = `交易程式沒有開這張單：${esc(skipped.text || skipped.kind)}。`;
+  else if (liveBook && liveBook.updated > Number(sec) * 1000 + 30 * 60000)
+    body = `交易程式的紀錄裡沒有這張單：可能開倉失敗、限價單沒成交就取消，或結果不明。請看 Telegram 通知，必要時到幣安確認。`;
   else body = `網站資料還沒更新到這張單（通知比網站早到，網站約每 15 分鐘更新一次）。這頁會自動重試，也可以稍後再點一次通知的連結。`;
   el.innerHTML = `<div class="row1"><b>${head}</b></div><p class="meta">${body}</p>`;
   el.classList.remove("hidden");
@@ -795,7 +797,7 @@ function closeDetailKeepHash() {
 function route() {
   const m = location.hash.match(/^#s=(.+)$/);
   if (/^#t=/.test(location.hash)) openTrade();
-  else if (m && state) openDetail(decodeURIComponent(m[1]));
+  else if (m && state) { tradeNoteEl().classList.add("hidden"); openDetail(decodeURIComponent(m[1])); }
   else if (!m && current) closeDetail();
   else tradeNoteEl().classList.add("hidden");
 }

@@ -700,7 +700,8 @@ class Trader:
             try:
                 self.try_open(sig)
             except Exception as e:  # 已經記成處理過，不會重試：一定要讓人知道
-                self.notify(f"{_pair(sig.symbol)} 下架做空開倉流程出錯，不會重試，請到幣安確認有沒有倉位：{e}")
+                self.notify(f"{_pair(sig.symbol)} 下架做空開倉流程出錯，不會重試，請到幣安確認有沒有倉位：{e}",
+                            link=pos_id(sig))
 
     def step_delist_exits(self, now: pd.Timestamp) -> None:
         """下架做空的持倉：定期重查合約結算時間（公告後才排定或提前都可能），平倉時間只會往前改、不會往後延。"""
