@@ -74,6 +74,7 @@ DEBOUNCE = 1.0        # 推播叫醒後等一下再跑：一批事件只跑一�
 STREAM_GAP = 3.0      # 推播觸發的兩輪之間至少隔幾秒（事件很多時不要一直打 API）
 PARTIAL_GRACE = 60.0  # 限價進場部分成交後最多再等幾秒（這段時間倉位還沒有止損）
 URGENT_RETRY = (5.0, 10.0, 20.0, 40.0)  # 有倉位沒止損、或該平的沒平掉：幾秒後再試（之後每 60 秒），不等一般輪詢
+SHARED_TP_TRIES = 3    # 補掛止盈被同幣同向另一張單的平倉單擋住（-2022）：最多連續快速重試幾次，之後推播、每小時再試
 HEALTH_CHECK = 5.0    # 等待時多久重看一次推播是否健康（斷了要馬上改回短的輪詢間隔）
 
 
@@ -1283,6 +1284,14 @@ class LiveBroker:
                 self._close_rest(pos, f"t{n + 1}f{v}")
                 notify(f"{name}：TP{n + 1} 止盈單不見了，交易所上也已經沒有這個倉位，照目前價格記帳")
                 return None
+            # 同幣同向還有別張單（例如剛止損、止盈還沒撤）：它掛著的平倉單佔滿了合併倉位，這張就掛不上（2026-12-27 實盤 UNI）。
+            # 那些單多半這一輪就會撤掉，幾秒後再試、先不推播；試了 SHARED_TP_TRIES 次還不行才照一般失敗處理
+            tries = pos.setdefault("tp_shared", {})
+            if e.code == -2022 and self._siblings and tries.get(str(n), 0) < SHARED_TP_TRIES:
+                tries[str(n)] = tries.get(str(n), 0) + 1
+                pos["tp_short"] = True
+                print(f"{pos['symbol']} TP{n + 1} 補掛被拒（同方向另一張單的平倉單還掛著），幾秒後再試: {e}", flush=True)
+                return None
             soon = e.code == -4131  # 盤口暫時太薄：幾秒後再試，其他被拒的原因每小時再試
             if soon:
                 pos["tp_short"] = True
@@ -1297,6 +1306,7 @@ class LiveBroker:
             return None
         retry.pop(str(n), None)
         pos.get("tp_fail_msg", {}).pop(str(n), None)
+        pos.get("tp_shared", {}).pop(str(n), None)
         pos["slices"][n] = qty
         pos["tp_ids"][n] = new
         notify(f"{name}：TP{n + 1} 止盈單不見了，已補掛在 {tp:.6g}（數量 {qty:g}）")
