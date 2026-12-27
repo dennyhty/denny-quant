@@ -1248,6 +1248,23 @@ def test_notifier_flush_is_bounded(monkeypatch):
     n.flush(5)
 
 
+def test_alerts_only_notifier_sends_only_alerts(monkeypatch):
+    """測試網：一般通知不送 Telegram，Outage 警報和恢復照送；實盤（預設）一般通知照送。"""
+    from denny_quant.trader.bot import Outage
+    got = _fake_send(monkeypatch)
+    n = Notifier("測試網", "tok", "chat", alerts_only=True)
+    n("BTC/USDT 4H 做多訊號")
+    n("止盈 TP1 成交")
+    o = Outage("主迴圈無法正常執行", n, grace=0)
+    o.fail("boom", 100.0)
+    o.ok(200.0)
+    assert n.flush(5)
+    assert len(got) == 2 and "警報" in got[0] and "已恢復" in got[1]
+    live = Notifier("實盤", "tok", "chat")
+    live("BTC/USDT 4H 做多訊號")
+    assert live.flush(5) and got[-1] == "［實盤］BTC/USDT 4H 做多訊號"
+
+
 def test_notifier_sink_stays_synchronous():
     sink = []
     Notifier("p", "tok", "chat", sink=sink)("x")
@@ -2404,3 +2421,21 @@ def test_shrunk_tp_is_replaced_when_price_came_back(tmp_path):
     tr.step_manage(T0 + pd.Timedelta(minutes=31))
     assert pos["tps_hit"] == 1 and pos["remaining"] == pytest.approx(pos["qty_f"] - want)
     assert ex.positions()[("XUSDT", "LONG")] == pytest.approx(pos["remaining"])
+
+
+def test_testnet_mode_is_idle_without_opt_in(monkeypatch, capsys):
+    """測試網停用：不設 TRADER_TESTNET=1 就只閒置，不建任何連線；實盤不受影響。"""
+    import binance_trader as bt
+
+    class Stop(Exception):
+        pass
+
+    def fake_sleep(_):
+        raise Stop
+
+    monkeypatch.delenv("TRADER_TESTNET", raising=False)
+    monkeypatch.setattr(bt.time, "sleep", fake_sleep)
+    monkeypatch.setattr(bt, "BinanceFutures", lambda *a, **k: (_ for _ in ()).throw(AssertionError("不該連幣安")))
+    with pytest.raises(Stop):
+        bt.main(["--mode", "testnet"])
+    assert "測試網已停用" in capsys.readouterr().out
