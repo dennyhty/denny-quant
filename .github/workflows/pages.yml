@@ -9,19 +9,103 @@ on:
   workflow_dispatch:
   push:
     branches: [main, claude/project-thread-t012rc]
-    paths: ["web/**", "reports/**", "denny_quant/**", "signal_*.py", "shadow_snapshot.py", "new_listing_shadow.py", "delist_shadow.py", "stats/**", ".github/workflows/pages.yml"]
+    paths: ["web/**", "reports/**", "denny_quant/**", "signal_*.py", "shadow_snapshot.py", "new_listing_shadow.py", "delist_shadow.py", "stats/**", "scripts/fetch_trader_feed.sh", "scripts/fetch_prev_site.sh", "scripts/sanitize_trader_feed.py", ".github/workflows/pages.yml"]
 
 permissions:
   contents: read
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
+  # 決定這次要不要掃描：只有 push 且改的檔全在 web/、reports/（純網頁改版）才走快速部署，
+  # 沿用上一次部署的資料、不掃描、不用排在正在跑的掃描後面。其他情況（排程、手動、改了程式）一律完整掃描。
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          mode=full
+          if [ "$EVENT" = "push" ] && [ -n "$BEFORE" ] && [ "${BEFORE//0/}" != "" ]; then
+            if files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$SHA" --jq '.files[]|.filename,(.previous_filename // empty)') && [ -n "$files" ] && [ "$(echo "$files" | wc -l)" -lt 250 ]; then
+              # 任何一個檔不在 web/、reports/ 底下，就要完整掃描
+              if ! echo "$files" | grep -qvE '^(web|reports)/'; then mode=fast; fi
+            fi
+          fi
+          echo "這次的模式：$mode"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+  # 快速部署：還原上一次部署的網站，只換網頁，trader.json 照樣重抓、照樣過濾。
+  # 不碰幣安，所以不增加請求量；還原失敗就由 build 接手完整掃描。
+  # 另開一組 concurrency，不用等正在跑的掃描；掃描結束前會再蓋上最新的網頁，所以舊掃描不會把新網頁蓋掉。
+  fast:
+    needs: plan
+    if: needs.plan.outputs.mode == 'fast'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: pages-fast
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # 只接受「不比目前網站舊」的資料（比對 data/state.json 的 updated），否則失敗，由 build 完整掃描
+      - name: 還原上一次部署的網站
+        run: bash scripts/fetch_prev_site.sh site
+      - name: 只更新網頁
+        run: python -m denny_quant.static_site --out site
+      - name: 取得幣安自動交易紀錄（和完整掃描同一支，一樣過濾）
+        env:
+          FEED: ${{ secrets.TRADER_FEED_URL }}
+        run: bash scripts/fetch_trader_feed.sh site/data/trader.json
+      - name: 部署前再確認資料不比目前網站舊
+        run: bash scripts/fetch_prev_site.sh --check site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          name: site-fast
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: site-fast
+
   build:
+    needs: [plan, fast]
+    # 完整掃描：plan 說要掃，或快速部署失敗（例如找不到上一次的網站）
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.mode == 'full' || needs.fast.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # 讀上一次的紀錄、掃描、部署都在這一個工作裡，同一時間只會有一個（和以前整個工作流程一組的效果一樣），
+    # 下一輪不會在上一輪還沒部署完就讀到舊紀錄
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -54,25 +138,11 @@ jobs:
       # 網站不再推 Telegram（2026-11-06 起只留幣安測試網交易程式的訊息）
       - name: 掃描訊號、產生網站
         run: python signal_snapshot.py --out site --previous previous_notifications.json --ledger previous_ledger.json --previous-state previous_state.json
-      # 幣安自動交易（VPS 上的 deploy/trader_feed.py）的紀錄，給網站的「績效」頁。
-      # 沒設 TRADER_FEED_URL 或 VPS 連不上，就沿用目前網站上的那一份，不影響訊號部署。
+      # 幣安自動交易紀錄：抓取和過濾都在 scripts/fetch_trader_feed.sh（快速部署也用同一支）
       - name: 取得幣安自動交易紀錄
         env:
           FEED: ${{ secrets.TRADER_FEED_URL }}
-        run: |
-          owner="${GITHUB_REPOSITORY%/*}"; repo="${GITHUB_REPOSITORY#*/}"
-          ok() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d.get('books'), dict)" "$1" 2>/dev/null; }
-          if [ -n "$FEED" ] && curl -sS --max-time 20 --retry 2 -o trader_new.json "$FEED" && ok trader_new.json; then
-            echo "已從 VPS 更新"
-          elif curl -sS --retry 3 -H 'Cache-Control: no-cache' -o trader_new.json \
-              "https://${owner}.github.io/${repo}/data/trader.json?t=$(date +%s)" && ok trader_new.json; then
-            echo "VPS 沒回應或沒設定，沿用網站上的上一份"
-          else
-            echo '{"books":{}}' > trader_new.json; echo "還沒有自動交易紀錄"
-          fi
-          # 網站只公開實盤、只顯示 R 不顯示金額（Denny 2026-12-27）：測試網、紙上交易和所有 USDT 金額留在 VPS，不放進部署出去的檔案
-          python3 scripts/sanitize_trader_feed.py trader_new.json
-          mv trader_new.json site/data/trader.json
+        run: bash scripts/fetch_trader_feed.sh site/data/trader.json
       # 只記錄不下單的影子紀錄（市值前 200 名裡實盤不會做的維加斯訊號，shadow_snapshot.py）。
       # 上一份和其他紀錄一樣從目前的網站接著用（只有 404 才從頭開始，其他錯誤就不部署，免得紀錄被清空）；
       # 掃描失敗不影響訊號部署，沿用上一份。
@@ -129,22 +199,25 @@ jobs:
             [ -f dl_prev.json ] && cp dl_prev.json site/data/shadow/delist.json
           fi
           exit 0
+      # 掃描要好幾分鐘，這段時間可能有人合併了網頁改版（快速部署已經上線）。上傳前把網頁換成這個分支現在最新的，
+      # 才不會用掃描開始時的舊網頁把新網頁蓋掉。只換 web/、reports/，程式碼和資料不動。
+      - name: 網頁換成分支上最新的
+        env:
+          REF: ${{ github.ref_name }}
+        run: |
+          if git fetch -q --depth=1 origin "$REF" && rm -rf web reports && git checkout -q FETCH_HEAD -- web reports; then
+            python -m denny_quant.static_site --out site
+          else
+            echo "抓不到最新的分支，用這次檢出的網頁"
+          fi
       - uses: actions/upload-pages-artifact@v3
         with:
+          name: site-full
           path: site
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: site-full
 
   # 訊號定時器的機器偶爾會中途斷掉（例如 2026-10-15 00:38 UTC），接力就斷了，只剩這裡很稀疏的備用排程。
   # 備用排程每次觸發時檢查一下：沒有定時器在跑就重開一個。

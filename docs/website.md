@@ -67,3 +67,13 @@ python -m research.site_performance                    # → web/perf/vegas_back
 
 報告放在 `reports/` 底下，再在 `web/perf/research.json` 對應的分組加一筆（日期、標題、檔名、狀態、一句話結論）。
 狀態：`live` 已上線、`observe` 觀察組、`pending` 待決定、`keep` 維持現狀、`rejected` 不採用、`info` 參考。
+
+## 部署速度（快速部署）
+
+- 掃描在 Actions 上要約 5 分鐘（本機同樣的掃描約 30 秒，原因還沒查出來；`signal_snapshot.py` 現在會印「計時」行，下次跑完看日誌）。
+- push 且改的檔**全在 `web/`、`reports/`** 時，`pages.yml` 走快速部署（`fast` 工作）：還原上一次部署的網站（`scripts/fetch_prev_site.sh`）、只換網頁（`python -m denny_quant.static_site`）、重抓並過濾 trader.json（`scripts/fetch_trader_feed.sh`，和完整掃描同一支）。不碰幣安、不排在掃描後面，約 1 分鐘。
+- 改了任何程式或腳本、排程、手動觸發：完整掃描。快速部署還原失敗（例如上一次的網站產物過期）：自動改跑完整掃描。
+- 完整掃描在上傳前會把網頁換成分支上最新的，所以掃描途中上線的網頁改版不會被舊掃描蓋掉。
+- 資料新舊的保護：快速部署還原時，只接受 `data/state.json` 的 `updated` 不比線上網站舊的產物（看最近 10 次執行，含完整掃描接手後標成失敗的），部署前再比一次；比線上舊就失敗，改跑完整掃描。比對到部署之間仍有幾秒的空隙，極端情況資料會舊一輪（下一輪 15 分鐘內更正）。
+- 完整掃描把「讀上一次紀錄 → 掃描 → 部署」放在同一個工作（同一組 `pages`），同一時間只有一個，和以前一樣。
+- 還原：revert 這個 PR 即回到每次都完整掃描。

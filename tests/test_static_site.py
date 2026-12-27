@@ -1,0 +1,66 @@
+"""快速部署（只換網頁）的驗收：舊網頁要清掉、data/ 要原樣保留、版本號要跟著網頁走。"""
+import json
+
+import pytest
+
+from denny_quant import static_site
+
+
+def make_web(tmp_path, css="a"):
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "index.html").write_text('<script src="app.js"></script><script src="perf.js"></script><link href="style.css">')
+    (web / "app.js").write_text("1")
+    (web / "perf.js").write_text("2")
+    (web / "style.css").write_text(css)
+    return web
+
+
+def make_site(tmp_path):
+    out = tmp_path / "site"
+    (out / "data" / "chart").mkdir(parents=True)
+    (out / "data" / "state.json").write_text('{"signals": []}')
+    (out / "data" / "chart" / "BTC_4H.json").write_text("{}")
+    (out / "old_page.html").write_text("removed from web/")
+    return out
+
+
+def test_swaps_web_keeps_data(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    web, out = make_web(tmp_path), make_site(tmp_path)
+    static_site.write_static(web, out)
+    assert not (out / "old_page.html").exists()  # web/ 已經刪掉的頁面不能留在網站上
+    assert (out / "data" / "state.json").read_text() == '{"signals": []}'  # 掃描資料不能動
+    assert (out / "data" / "chart" / "BTC_4H.json").exists()
+    v = json.loads((out / "data" / "version.json").read_text())["version"]
+    assert f"app.js?v={v}" in (out / "index.html").read_text()
+    assert (out / ".nojekyll").exists()
+
+
+def test_version_follows_web_content(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    out = make_site(tmp_path)
+    v = []
+    for css in ("a", "a", "b"):
+        static_site.write_static(make_web_again(tmp_path, css), out)
+        v.append(json.loads((out / "data" / "version.json").read_text())["version"])
+    assert v[0] == v[1] != v[2]  # 網頁沒改版本號不變，改了才變
+
+
+def make_web_again(tmp_path, css):
+    web = tmp_path / "web"
+    if web.exists():
+        (web / "style.css").write_text(css)
+        return web
+    return make_web(tmp_path, css)
+
+
+def test_cli_refuses_without_previous_data(tmp_path, monkeypatch, capsys):
+    # 沒有上一次的 data/ 就不能快速部署：不然會部署出一個沒有資料的空網站
+    monkeypatch.chdir(tmp_path)
+    make_web(tmp_path)
+    monkeypatch.setattr("sys.argv", ["static_site", "--out", str(tmp_path / "empty"), "--web", str(tmp_path / "web")])
+    with pytest.raises(SystemExit) as e:
+        import runpy
+        runpy.run_module("denny_quant.static_site", run_name="__main__")
+    assert e.value.code == 1
