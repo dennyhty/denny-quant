@@ -157,30 +157,40 @@ function applyLivePrices() {
   }
 }
 
+let firstPaint = true;
 async function refresh() {
+  // 靜態網站（非本機）一次把要用的檔案同時抓，不要一個接一個等；即時價不擋第一次畫面，抓到再更新
+  const staticHost = !/^(localhost|127\.|\[::1\])/.test(location.hostname);
+  if (staticHost) STATIC = true;
+  const needSummary = !btSummary["4H+2H"];
+  const pending = {
+    version: staticHost && APP_VERSION ? api(`data/version.json?t=${Date.now()}`).catch(() => null) : null,
+    summary: needSummary ? api(`perf/summary.json?v=${APP_VERSION || ""}`).catch(() => null) : null,
+    skip: staticHost ? loadSkipInfo() : null,
+    live: staticHost ? loadLivePrices() : null,
+  };
   try {
     state = await loadState();
   } catch (e) {
     $("foot").textContent = `無法讀取資料：${e.message}`;
     return;
   }
-  if (STATIC && APP_VERSION) {
-    try {
-      const { version } = await api(`data/version.json?t=${Date.now()}`);
-      if (version && version !== APP_VERSION) { location.reload(); return; }
-    } catch { /* 舊網站還沒有 version.json */ }
-  }
-  if (STATIC) { await loadLivePrices(); applyLivePrices(); }
-  if (!btSummary["4H+2H"]) {
-    try { btSummary = await api(`perf/summary.json?v=${APP_VERSION || ""}`); } catch { /* 本機模式沒有這個檔 */ }
-  }
-  if (STATIC) await loadSkipInfo();
-  handleNotifications();
-  renderList();
-  if (current) {
-    const s = state.signals.find((x) => x.id === current.id);
-    if (s) { current = s; renderDetailHead(); renderLevels(); }
-  }
+  const ver = pending.version && (await pending.version);
+  if (ver && ver.version && ver.version !== APP_VERSION) { location.reload(); return; }
+  if (STATIC && !pending.live) { pending.skip = loadSkipInfo(); pending.live = loadLivePrices(); }
+  if (needSummary) btSummary = (await pending.summary) || btSummary;
+  if (pending.skip) await pending.skip;
+  const paint = () => {
+    handleNotifications();
+    renderList();
+    if (current) {
+      const s = state.signals.find((x) => x.id === current.id);
+      if (s) { current = s; renderDetailHead(); renderLevels(); }
+    }
+  };
+  if (STATIC && !firstPaint) { await pending.live; applyLivePrices(); paint(); return; }
+  paint();
+  if (STATIC) { firstPaint = false; pending.live.then(() => { applyLivePrices(); paint(); }); }
 }
 
 // ---------- 列表 ----------
