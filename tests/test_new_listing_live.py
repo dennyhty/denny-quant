@@ -256,3 +256,19 @@ def test_cli_enables_by_default_and_flag_disables(monkeypatch, tmp_path):
     for extra in ([], ["--no-new-listing"]):
         bt.main(["--mode", "paper", "--state-dir", str(tmp_path), *extra])
     assert seen == [True, False]
+
+
+def test_notifications_link_to_the_trade_open_and_closed(tmp_path, monkeypatch):
+    """開倉、時間到平倉的通知都連到同一張單（持倉 id 後面帶 new_listing）。"""
+    ex = Venue()
+    tr, sink, clock = make(tmp_path, monkeypatch, ex)
+    tr.step_entries(now(clock))
+    pid = next(iter(tr.store.positions))
+    assert pid.endswith("|SHORT|%d|new_listing" % int(CLOSE.timestamp()))
+    assert any("已開倉" in m and l == pid for m, l in tr.notify.links)
+    ex.px = 90.0
+    clock[0] = one(tr)["exit_at"] / 1000 + 2
+    tr.step_manage(now(clock))
+    assert not tr.store.positions
+    assert any("已平倉" in m and l == pid for m, l in tr.notify.links)
+    assert {l for _, l in tr.notify.links} == {pid}

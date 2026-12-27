@@ -2439,3 +2439,33 @@ def test_testnet_mode_is_idle_without_opt_in(monkeypatch, capsys):
     with pytest.raises(Stop):
         bt.main(["--mode", "testnet"])
     assert "測試網已停用" in capsys.readouterr().out
+
+
+def test_position_notifications_carry_the_trade_link(tmp_path):
+    """進場、止盈、止損、平倉的通知都帶持倉 id（Telegram 網址會連到那張單）；沒有持倉的通知不帶。"""
+    ex = FakeExchange(price=100.0, df=candles([(101, 99, 100)] * 3))
+    tr, sink = make_trader(tmp_path, LiveBroker(ex, ex, Config()), ex)
+    tr.try_open(make_signal())
+    pid = next(iter(tr.store.positions))
+    now = T0 + pd.Timedelta(minutes=30)
+    ex.trigger("TAKE_PROFIT_MARKET", 0)
+    tr.step_manage(now)
+    ex.trigger("STOP_MARKET")
+    tr.step_manage(now + pd.Timedelta(minutes=30))
+    assert not tr.store.positions
+    linked = {m for m, _ in tr.notify.links}
+    assert any("已開倉" in m for m in linked) and any("已平倉" in m for m in linked)
+    assert {l for _, l in tr.notify.links} == {pid}
+    assert any("止損已掛在" in m or "止盈" in m or "TP1" in m for m in linked)
+
+
+def test_notifier_sends_trade_url(monkeypatch):
+    got = []
+    import signal_telegram
+    monkeypatch.setattr(signal_telegram, "send", lambda msgs, t, c: got.extend(msgs) or (len(msgs), 0))
+    n = Notifier("p", "tok", "chat")
+    n("有單", link="LTCUSDT|2H|LONG|1798365600|engulf_1d")
+    n("沒單")
+    assert n.flush(5)
+    assert got[0] == ("［p］有單", "https://dennyhty.github.io/denny-quant/#t=LTCUSDT%7C2H%7CLONG%7C1798365600%7Cengulf_1d")
+    assert got[1] == "［p］沒單"

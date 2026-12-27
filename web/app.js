@@ -187,6 +187,7 @@ async function refresh() {
       const s = state.signals.find((x) => x.id === current.id);
       if (s) { current = s; renderDetailHead(); renderLevels(); }
     }
+    openTrade();
   };
   if (STATIC && !firstPaint) { await pending.live; applyLivePrices(); paint(); return; }
   paint();
@@ -276,6 +277,7 @@ function advChip(s) {
 let skipInfo = {};
 let livePool = null;
 let takenIds = new Set();
+let liveBook = null;   // trader.json 的實盤那本帳，通知網址（#t=）找不到訊號時用它說明那張單
 const SKIP_LABEL = {
   funding: ["資金費率過濾・實盤不做", "維加斯空單規則：該幣最近一次資金費率為負，或幣池資金費率為負的比例過高（2026-12-01 起）"],
   breadth: ["全市場資金費率過濾・實盤不做", "維加斯空單規則：幣池 40% 以上的幣資金費率為負（2026-12-04 起，原 30%）"],
@@ -310,6 +312,7 @@ async function loadSkipInfo() {
     let back = {};
     try { back = await api(`skip_backfill.json?v=${APP_VERSION || ""}`); } catch { /* 沒有補記檔 */ }
     skipInfo = { ...back, ...(book.skipped || {}) };
+    liveBook = book;
     takenIds = new Set([...(book.positions || []), ...(book.ledger || [])].map((x) => x.id));
     livePool = (book.pool || []).length ? new Set(book.pool) : null;
   } catch { /* 本機模式或還沒有資料 */ }
@@ -439,7 +442,7 @@ function closeDetail() {
   $("list-view").classList.remove("hidden");
   $("back").classList.add("hidden");
   $("subtitle").textContent = "訊號列表";
-  if (location.hash.startsWith("#s=")) history.replaceState(null, "", location.pathname);
+  if (/^#[st]=/.test(location.hash)) history.replaceState(null, "", location.pathname);
 }
 
 // ---------- 圖表 ----------
@@ -738,10 +741,65 @@ $("opt-levels").addEventListener("change", drawLevels);
 $("opt-ind")?.addEventListener("change", () => chart && layoutPanes());
 $("opt-emas").addEventListener("change", (e) => Object.values(emaSeries).forEach((s) => s.applyOptions({ visible: e.target.checked })));
 
+/** Telegram 通知的網址 #t=<持倉 id>（LTCUSDT|2H|LONG|1798365600，非維加斯後面多一段策略名）：打開那張單。
+ *  訊號還在列表就開訊號圖表；不在了（已結束太久）就用交易程式的紀錄說明這張單（只放 R）；
+ *  通知比網站早到、資料還沒更新時顯示提示，下次重新抓資料（每 30 秒）再試。 */
+function tradeNoteEl() {
+  let el = $("trade-note");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "trade-note";
+    el.className = "panel hidden";
+    $("list-view").prepend(el);
+  }
+  return el;
+}
+function openTrade() {
+  const m = location.hash.match(/^#t=(.+)$/);
+  const el = tradeNoteEl();
+  if (!m || !state) { el.classList.add("hidden"); return; }
+  let id;
+  try { id = decodeURIComponent(m[1]); } catch { id = m[1]; }
+  const s = state.signals.find((x) => isLive(x.strategy) && skipKey(x) === id);
+  if (s) {
+    el.classList.add("hidden");
+    if (!current || current.id !== s.id) openDetail(s.id);
+    return;
+  }
+  if (current) closeDetailKeepHash();
+  const [sym, iv, side, sec, strat] = id.split("|");
+  const strategy = strat || "vegas_trend";
+  // 新幣做空、下架做空不在訊號列表上（只有交易程式看得到），這兩種永遠走這張說明
+  const OFF_LIST = { new_listing: "新幣做空", delist_short: "下架做空" };
+  const title = OFF_LIST[strategy] || ((state.strategies || {})[strategy] || {}).title || strategy;
+  const gone = OFF_LIST[strategy] ? "這個策略的單不會出現在訊號列表上" : "這張單的訊號已經不在列表上（列表只留近期訊號）";
+  const head = sym && sec ? `${esc(sym.replace("USDT", "/USDT"))} ${esc(lbl(iv))} ${side === "LONG" ? "做多" : "做空"}（${esc(title)}）` : "這張單";
+  const book = liveBook || {};
+  const done = (book.ledger || []).find((x) => x.id === id);
+  const held = (book.positions || []).find((x) => x.id === id);
+  const skipped = (book.skipped || {})[id] || skipInfo[id];
+  let body;
+  if (done) body = `已平倉，結果 ${fmtR(done.r)}，${esc(fmtTime(done.closed, false))} 結束。${gone}，完整紀錄在<a href="#perf">績效</a>。`;
+  else if (held) body = `持倉中${held.pending ? "（限價單還沒成交）" : ""}。${gone}，目前持倉在<a href="#perf">績效</a>。`;
+  else if (skipped) body = `交易程式沒有開這張單：${esc(skipped.text || skipped.kind)}。`;
+  else if (liveBook && liveBook.updated > Number(sec) * 1000 + 30 * 60000)
+    body = `交易程式的紀錄裡沒有這張單：可能開倉失敗、限價單沒成交就取消，或結果不明。請看 Telegram 通知，必要時到幣安確認。`;
+  else body = `網站資料還沒更新到這張單（通知比網站早到，網站約每 15 分鐘更新一次）。這頁會自動重試，也可以稍後再點一次通知的連結。`;
+  el.innerHTML = `<div class="row1"><b>${head}</b></div><p class="meta">${body}</p>`;
+  el.classList.remove("hidden");
+}
+function closeDetailKeepHash() {
+  const h = location.hash;
+  closeDetail();
+  history.replaceState(null, "", location.pathname + h);
+}
+
 function route() {
   const m = location.hash.match(/^#s=(.+)$/);
-  if (m && state) openDetail(decodeURIComponent(m[1]));
+  if (/^#t=/.test(location.hash)) openTrade();
+  else if (m && state) { tradeNoteEl().classList.add("hidden"); openDetail(decodeURIComponent(m[1])); }
   else if (!m && current) closeDetail();
+  else tradeNoteEl().classList.add("hidden");
 }
 window.addEventListener("hashchange", route);
 

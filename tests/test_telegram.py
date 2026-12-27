@@ -63,3 +63,13 @@ def test_send_does_not_resend_after_timeout(monkeypatch):
     assert send(["m1"], "TOKEN", "1") == (1, 0)
     assert len(calls) == 1
 
+
+
+def test_send_puts_trade_link_at_the_end(monkeypatch):
+    sent = []
+    monkeypatch.setattr("urllib.request.urlopen", lambda url, body, timeout: sent.append(body.decode()) or _Resp())
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    from signal_telegram import trade_url
+    assert send([("a", trade_url("BTCUSDT|4H|SHORT|1700000000")), "b"], "TOKEN", "1") == (2, 0)
+    assert "%23t%3DBTCUSDT%257C4H%257CSHORT%257C1700000000" in sent[0]  # 單張單的網址
+    assert "%23t" not in sent[1]                                         # 沒帶網址的照舊放首頁

@@ -306,3 +306,22 @@ def test_client_tag_is_valid_and_distinct():
     s = ds.signal("1000AAAUSDT", 1.0, T0, T0 + ds.DELAY, FAR)
     tag = client_tag(s)
     assert tag.startswith("d4H") and len(tag) <= 32
+
+
+def test_notifications_link_to_the_trade_open_and_closed(tmp_path, monkeypatch):
+    """下架做空：開倉、最晚平倉時間改變、平倉的通知都連到同一張單（持倉 id 後面帶 delist_short）。"""
+    ex = Venue()
+    tr, sink, clock = started(tmp_path, monkeypatch, ex, Feed(body=BODY))
+    at(tr, clock, T0 + ds.DELAY)
+    p = one(tr)
+    pid = p["id"]
+    assert pid.endswith("|SHORT|%d|delist_short" % (p["opened"] // 1000))
+    ex.symbols[0]["deliveryDate"] = SETTLE
+    tr.step_delist_exits(None)
+    ex.px = 70.0
+    clock[0] = (SETTLE - ds.HOUR) / 1000 + 1
+    tr.step_manage(pd.Timestamp(clock[0], unit="s", tz="UTC"))
+    assert not tr.store.positions
+    msgs = [m for m, _ in tr.notify.links]
+    assert any("已開倉" in m for m in msgs) and any("最晚平倉時間改成" in m for m in msgs) and any("已平倉" in m for m in msgs)
+    assert {l for _, l in tr.notify.links} == {pid}

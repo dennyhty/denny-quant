@@ -40,6 +40,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from functools import partial
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -291,6 +292,11 @@ class Store:
             print("狀態檔備份失敗:", e, flush=True)
 
 
+def _trade_url(pos_id: str) -> str:
+    from signal_telegram import trade_url  # 放在函式裡：和下面送 Telegram 一樣用到才載入
+    return trade_url(pos_id)
+
+
 class Notifier:
     """推播：呼叫時只放進佇列，由一條背景執行緒照順序送 Telegram（send 每則要睡 1.1 秒、Telegram 慢時一則可能卡 20 秒，
     不能拖住交易迴圈）。stdout 照舊馬上印；sink（測試用）照舊同步。結束前用 flush() 等佇列送完（有上限）。"""
@@ -302,23 +308,27 @@ class Notifier:
         # alerts_only：一般通知（進場、止盈、平倉…）只印紀錄、不送 Telegram；只有 alert() 送出的警報照送（測試網用）
         self.alerts_only = alerts_only
         self.sink = sink  # 測試用：收集訊息
+        self.links: list[tuple[str, str]] = []  # 測試用：（訊息, 持倉 id），只有帶 link 的
         self._q: queue.Queue = queue.Queue(self.MAX_QUEUE)
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._atexit = False
 
-    def __call__(self, text: str, alert: bool = False) -> None:
+    def __call__(self, text: str, alert: bool = False, link: str | None = None) -> None:
+        """link：持倉 id。有的話 Telegram 結尾放那張單的網址（網站會直接打開那張單），沒有的放網站首頁。"""
         msg = f"［{self.prefix}］{text}"
         print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
         if self.sink is not None:
             self.sink.append(msg)
+            if link:
+                self.links.append((msg, link))
         elif self.token and self.chat_id and (alert or not self.alerts_only):
-            self._enqueue(msg)
+            self._enqueue((msg, _trade_url(link)) if link else msg)
 
     def alert(self, text: str) -> None:
         self(text, alert=True)
 
-    def _enqueue(self, msg: str) -> None:
+    def _enqueue(self, msg) -> None:
         with self._lock:
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(target=self._worker, name="notifier", daemon=True)
@@ -586,7 +596,8 @@ class Trader:
                 out.append(sig)
             else:
                 self._mark_skip(sig, "unlisted", "下單的交易所沒有這個合約")
-                self.notify(f"{_pair(sig.symbol)} 新幣做空，不做：{LABEL.get(self.cfg.mode, self.cfg.mode)}沒有這個合約")
+                self.notify(f"{_pair(sig.symbol)} 新幣做空，不做：{LABEL.get(self.cfg.mode, self.cfg.mode)}沒有這個合約",
+                            link=pos_id(sig))
         return out
 
     # ---------- 下架做空 ----------
@@ -689,7 +700,8 @@ class Trader:
             try:
                 self.try_open(sig)
             except Exception as e:  # 已經記成處理過，不會重試：一定要讓人知道
-                self.notify(f"{_pair(sig.symbol)} 下架做空開倉流程出錯，不會重試，請到幣安確認有沒有倉位：{e}")
+                self.notify(f"{_pair(sig.symbol)} 下架做空開倉流程出錯，不會重試，請到幣安確認有沒有倉位：{e}",
+                            link=pos_id(sig))
 
     def step_delist_exits(self, now: pd.Timestamp) -> None:
         """下架做空的持倉：定期重查合約結算時間（公告後才排定或提前都可能），平倉時間只會往前改、不會往後延。"""
@@ -705,7 +717,7 @@ class Trader:
             if exit_at < p.get("exit_at", 1 << 62):
                 p["exit_at"] = exit_at
                 self.notify(f"{_pair(p['symbol'])} {_pslot(p)}：合約結算時間有變，最晚平倉時間改成 "
-                            f"{time.strftime('%m-%d %H:%M', time.gmtime(exit_at / 1000))} UTC")
+                            f"{time.strftime('%m-%d %H:%M', time.gmtime(exit_at / 1000))} UTC", link=p["id"])
         self.store.save()
 
     def blocked(self, sig: Signal) -> str:
@@ -785,14 +797,14 @@ class Trader:
             kind = "cap"
         if reason:
             self._mark_skip(sig, kind, reason)
-            self.notify(f"{head}，不做：{reason}")
+            self.notify(f"{head}，不做：{reason}", link=pos_id(sig))
             return
         mult = risk_multiplier(self.store.ledger, self.cfg.rules)
         try:
             equity = self.broker.equity(self.store)
         except Exception as e:  # 讀不到餘額也不能讓整輪掃描中斷（沒存「已處理」會每 30 秒重掃一次）
             self._mark_skip(sig, "balance", f"讀不到帳戶餘額（{e}）")
-            self.notify(f"{head}，不做：讀不到帳戶餘額（{e}）")
+            self.notify(f"{head}，不做：讀不到帳戶餘額（{e}）", link=pos_id(sig))
             return
         f = self.filters[sig.symbol]
         if sig.strategy in (NEW_LISTING, DELIST):  # 倉位約 5 U，剛好在最小名目金額：留 5%，收盤到下單之間跌一點才不會被拒（-4164）
@@ -801,15 +813,15 @@ class Trader:
                               _portions(sig), self.cfg.max_risk)
         if size is None:
             self._mark_skip(sig, "size", why)
-            self.notify(f"{head}，不做：{why}")
+            self.notify(f"{head}，不做：{why}", link=pos_id(sig))
             return
         try:
             pos = self.broker.open(sig, size, self.filters[sig.symbol], self.store)
         except EntryUnknown as e:  # 不能說成「開倉失敗」：交易所上可能真的有倉位
-            self.notify(f"{head}，下單結果不明（注意）：{e}")
+            self.notify(f"{head}，下單結果不明（注意）：{e}", link=pos_id(sig))
             return
         except Exception as e:
-            self.notify(f"{head}，開倉失敗：{e}")
+            self.notify(f"{head}，開倉失敗：{e}", link=pos_id(sig))
             return
         if pos is None:
             return
@@ -818,7 +830,7 @@ class Trader:
         self.store.positions[pos["id"]] = pos
         self.store.save()
         if pos.get("entry_fail"):
-            self.notify(f"{head}，已進場 {pos['qty']} @ {pos['entry']:.6g}，但{pos.pop('entry_fail')}")
+            self.notify(f"{head}，已進場 {pos['qty']} @ {pos['entry']:.6g}，但{pos.pop('entry_fail')}", link=pos_id(sig))
             self.store.save()
             return
         extra = "（風險減半）" if mult < 1 else ""
@@ -826,18 +838,18 @@ class Trader:
         if pos.get("pending") and pos["pending"].get("resting"):
             p = pos["pending"]
             self.notify(f"{head}，已掛限價單 {p['qty']} @ {p['price']:.6g}，止損 {sig.sl:.6g}，"
-                        f"3 天內沒成交就取消（不追市價）{extra}")
+                        f"3 天內沒成交就取消（不追市價）{extra}", link=pos["id"])
         elif pos.get("pending"):
             p = pos["pending"]
             self.notify(f"{head}，已掛限價單 {p['qty']} @ {p['price']:.6g}，"
-                        f"{self.cfg.entry_wait / 60:.0f} 分鐘內沒成交完的部分改市價{extra}")
+                        f"{self.cfg.entry_wait / 60:.0f} 分鐘內沒成交完的部分改市價{extra}", link=pos["id"])
         else:
             tps = f"TP {' / '.join(f'{t:.6g}' for t in pos['tps'])}" if pos["tps"] else "沒有止盈"
             if sig.strategy == DELIST and pos.get("exit_at"):
                 tps += f"，最晚 {time.strftime('%m-%d %H:%M', time.gmtime(pos['exit_at'] / 1000))} UTC 平倉"
-            self.notify(f"{head}，已開倉 {pos['qty']} @ {pos['entry']:.6g}，止損 {pos['stop']:.6g}，{tps}{extra}")
+            self.notify(f"{head}，已開倉 {pos['qty']} @ {pos['entry']:.6g}，止損 {pos['stop']:.6g}，{tps}{extra}", link=pos_id(sig))
         if pos.get("warn"):  # 例如槓桿調不下來
-            self.notify(f"{_pair(pos['symbol'])} {_pslot(pos)}：{pos.pop('warn')}")
+            self.notify(f"{_pair(pos['symbol'])} {_pslot(pos)}：{pos.pop('warn')}", link=pos["id"])
             self.store.save()
         if not pos.get("pending"):  # 已成交（限價進場還在等的，成交後由 step_manage 補）
             self._liq_buffer(pos)
@@ -897,7 +909,7 @@ class Trader:
                         if q != pid and p["symbol"] == pos["symbol"] and p["side"] == pos["side"]]
             was_pending = bool(pos.get("pending"))
             try:
-                result = self.broker.manage(pos, now, self.notify, siblings)
+                result = self.broker.manage(pos, now, partial(self.notify, link=pid), siblings)
             except Exception as e:
                 if isinstance(e, BinanceError) and e.status == 418:  # 被封：其餘持倉也一樣會失敗，這輪就到這裡
                     print(f"持倉管理暫停：{e}", flush=True)
@@ -906,7 +918,7 @@ class Trader:
                         msg = f"{_pair(pos['symbol'])} {_pslot(pos)} 目前沒有止損，又被幣安暫時封鎖，解封後才能處理，請留意"
                         if pos.get("last_error") != msg:
                             pos["last_error"] = msg
-                            self.notify(msg)
+                            self.notify(msg, link=pid)
                     self.store.save()
                     self._manage_out.fail(self._ban_text(t, e), t)
                     return
@@ -918,11 +930,11 @@ class Trader:
                     failed = failed or msg
                 if pos.get("last_error") != msg:  # 同樣的錯誤只推一次
                     pos["last_error"] = msg
-                    self.notify(msg)
+                    self.notify(msg, link=pid)
                 self.store.save()
                 continue
             if pos.get("warn"):
-                self.notify(f"{_pair(pos['symbol'])} {_pslot(pos)}：{pos.pop('warn')}")
+                self.notify(f"{_pair(pos['symbol'])} {_pslot(pos)}：{pos.pop('warn')}", link=pid)
             if was_pending and not pos.get("pending") and not pos.get("drop") and result is None:
                 self._liq_buffer(pos)  # 限價進場剛成交完：強平價離止損夠不夠遠
             pos.pop("last_error", None)  # 這輪沒出錯，之後同樣的錯誤再出現要再通知一次
@@ -942,7 +954,7 @@ class Trader:
                 del self.store.positions[pid]
                 cum = sum(x["r"] for x in self.store.ledger)
                 self.notify(f"{_pair(pos['symbol'])} {_pslot(pos)} {_side_text(pos['side'])}已平倉："
-                            f"{result:+.4f} USDT（{r:+.2f}R），累計 {cum:+.2f}R")
+                            f"{result:+.4f} USDT（{r:+.2f}R），累計 {cum:+.2f}R", link=pid)
             self.store.save()
         if failed:
             self._manage_out.fail(failed, t)

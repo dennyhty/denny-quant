@@ -40,6 +40,8 @@ journalctl -u binance-trader@paper -f      # 看即時紀錄，Ctrl+C 離開
 ```
 
 要推 Telegram 的話，把 Bot Token 和 Chat ID 寫進 `/home/trader/trader.env`（見第 3 步，同一個檔案）。2026-12-27 起測試網停用（Denny：只專注實盤）：`--mode testnet` 啟動後只閒置，不送單、不連幣安、不推 Telegram；測試網既有持倉和掛單不動。要恢復在 trader.env 設 `TRADER_TESTNET=1` 再重啟。實盤照舊。
+
+**通知連到那張單（2026-12-27 起）**：和某一張單有關的通知（開倉、掛單、止盈、移止損、平倉、不做的原因、管理失敗），結尾的網址是 `https://dennyhty.github.io/denny-quant/#t=<持倉 id>`（持倉 id 例如 `LTCUSDT|2H|LONG|1798365600`，日線吞沒、新幣做空、下架做空後面多一段策略名）。網站打開時：訊號還在列表上就開那張訊號的圖表；訊號已經過期就顯示一張說明（已平倉結果只放 R、持倉中、不做的原因）；通知比網站早到、找不到時顯示「資料還沒更新」，每 30 秒重試。網址裡只有持倉 id，沒有金額。沒有特定一張單的通知（警報、啟動、幣種名單）仍連首頁。交易程式要更新並重啟才會用新網址；網站頁面的部分合併後就生效。
 紀錄在 `/home/trader/denny-quant/trader_state/paper.json`。
 
 ## 3. 測試網
