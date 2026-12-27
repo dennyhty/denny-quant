@@ -769,16 +769,19 @@ function openTrade() {
   if (current) closeDetailKeepHash();
   const [sym, iv, side, sec, strat] = id.split("|");
   const strategy = strat || "vegas_trend";
-  const title = ((state.strategies || {})[strategy] || {}).title || strategy;
+  // 新幣做空、下架做空不在訊號列表上（只有交易程式看得到），這兩種永遠走這張說明
+  const OFF_LIST = { new_listing: "新幣做空", delist_short: "下架做空" };
+  const title = OFF_LIST[strategy] || ((state.strategies || {})[strategy] || {}).title || strategy;
+  const gone = OFF_LIST[strategy] ? "這個策略的單不會出現在訊號列表上" : "這張單的訊號已經不在列表上（列表只留近期訊號）";
   const head = sym && sec ? `${esc(sym.replace("USDT", "/USDT"))} ${esc(lbl(iv))} ${side === "LONG" ? "做多" : "做空"}（${esc(title)}）` : "這張單";
   const book = liveBook || {};
   const done = (book.ledger || []).find((x) => x.id === id);
   const held = (book.positions || []).find((x) => x.id === id);
   const skipped = (book.skipped || {})[id] || skipInfo[id];
   let body;
-  if (done) body = `已平倉，結果 ${fmtR(done.r)}，${esc(fmtTime(done.closed, false))} 結束。這張單的訊號已經不在列表上（列表只留近期訊號），完整紀錄在<a href="#perf">績效</a>。`;
-  else if (held) body = `持倉中${held.pending ? "（限價單還沒成交）" : ""}。這張單的訊號已經不在列表上（列表只留近期訊號），目前持倉在<a href="#perf">績效</a>。`;
-  else if (skipped) body = `交易程式沒有開這張單：${esc(skipped.text || skipped.kind)}。訊號已經不在列表上。`;
+  if (done) body = `已平倉，結果 ${fmtR(done.r)}，${esc(fmtTime(done.closed, false))} 結束。${gone}，完整紀錄在<a href="#perf">績效</a>。`;
+  else if (held) body = `持倉中${held.pending ? "（限價單還沒成交）" : ""}。${gone}，目前持倉在<a href="#perf">績效</a>。`;
+  else if (skipped) body = `交易程式沒有開這張單：${esc(skipped.text || skipped.kind)}。`;
   else body = `網站資料還沒更新到這張單（通知比網站早到，網站約每 15 分鐘更新一次）。這頁會自動重試，也可以稍後再點一次通知的連結。`;
   el.innerHTML = `<div class="row1"><b>${head}</b></div><p class="meta">${body}</p>`;
   el.classList.remove("hidden");
