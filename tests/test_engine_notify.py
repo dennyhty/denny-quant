@@ -158,7 +158,7 @@ def test_open_signal_older_than_keep_days_is_still_tracked(tmp_path, monkeypatch
             return []
 
     bar = 14_400_000
-    now = int(time.time() * 1000) // bar * bar + 60_000
+    now = (int(time.time() * 1000) - 60_000) // bar * bar + 60_000  # 剛過 4H 整點 1 分鐘內也不會讓最後一根還沒收盤
     df = _candles(300, now - 300 * bar, bar, highs={295: 106.0})  # 第 295 根碰到 TP1
     sig_time = int(df["time"].iloc[200].timestamp() * 1000)  # 約 16 天前，已經超過 keep_days=7
     sid = f"BTC_USDT_PERP|4H|vegas_trend|{sig_time // 1000}"
@@ -187,7 +187,7 @@ def test_open_signal_dropped_by_a_rule_change_is_still_tracked(tmp_path, monkeyp
     from denny_quant.signals.strategy import Signal, Strategy
 
     bar = 14_400_000
-    now = int(time.time() * 1000) // bar * bar + 60_000
+    now = (int(time.time() * 1000) - 60_000) // bar * bar + 60_000  # 剛過 4H 整點 1 分鐘內也不會讓最後一根還沒收盤
     df = _candles(300, now - 300 * bar, bar, highs={295: 106.0})  # 第 295 根碰到 TP1
     sig_time = int(df["time"].iloc[290].timestamp() * 1000)  # 約 2 天前，還在掃描範圍內
     sid = f"BTC_USDT_PERP|4H|vegas_trend|{sig_time // 1000}"
@@ -289,7 +289,7 @@ def test_signal_that_shows_up_late_on_an_already_scanned_bar_is_skipped(tmp_path
     from denny_quant.signals.strategy import Signal, Strategy
 
     bar = 14_400_000
-    now = int(time.time() * 1000) // bar * bar + 60_000
+    now = (int(time.time() * 1000) - 60_000) // bar * bar + 60_000  # 剛過 4H 整點 1 分鐘內也不會讓最後一根還沒收盤
     df = _candles(300, now - 300 * bar, bar)
     t = lambda i: df["time"].iloc[i] + pd.Timedelta(milliseconds=bar)  # noqa: E731
 
