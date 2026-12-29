@@ -269,7 +269,7 @@ def main() -> None:
                            params={**cfg, "n_trials": n_trials, "headline": name == head}, data_source=DATA_SOURCE,
                            period="2017-09..2026-09", trades=g["info"]["trades"], exp_r=_r(g["info"]["mean_r"]),
                            t_stat=_r(g["checks"]["cluster_t"]["value"], 3), sharpe=_r(g["info"].get("sharpe_annual"), 3),
-                           verdict="fail" if not g["passed"] else ("info" if g["incomplete"] else "pass"),
+                           verdict="fail" if g["failed"] else ("info" if g["incomplete"] else "pass"),
                            report=REPORT, notes=f"{g['verdict']}; corr_daily_2020+={cmp_all['corr_daily']:.3f}; configs=0")
         _log(f"[{fx.FAMILY}] {name}: {g['verdict']}")
 

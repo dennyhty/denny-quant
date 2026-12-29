@@ -14,7 +14,7 @@
 - 策略有改或新增實盤策略時，同一個 PR 要更新網站回測數字（`web/perf/`）。順序和前置步驟看 `docs/website.md`「更新回測數字」：先跑 `research.exit_unify`，再跑 `research.site_performance`，最後跑 `site_performance_engulf`、`site_performance_new_listing`、`site_performance_delist`。`site_performance` 會覆寫 `summary.json`，只剩維加斯三組，其他策略要靠後面三支補回來；check.sh 看不出來。原因：網站是 Denny 判斷策略的依據，數字舊了會誤導。
 - 網站回測用每筆 0.3% 風險，和實盤一致。
 - 程式、文件、路徑、服務名稱不可出現舊的網格專案名稱（Denny 2026-12-04 規定；詳見專案記憶），外部訊號群不寫人名。
-- 新策略要預先登記設定再回測，過 `research` 的驗證門檻才能上實盤，除非 Denny 明確決定例外（engulf_1d、new_listing、delist_short 就是），例外要記在 docs；n_trials 要累加。
+- 新策略要預先登記設定再回測，過 `research` 的驗證門檻才能上實盤，除非 Denny 明確決定例外（engulf_1d、new_listing、delist_short 就是），例外要記在 docs；n_trials 要累加。門檻看 `docs/validation.md`：事先登記時就要寫明「家族」和累計組數（含以前試過的同類），看到結果後不能改小。
 - 專案用繁體中文溝通。
 
 ## 指令

@@ -206,6 +206,14 @@ def boot(chunks: int = 24, reps: int = 250) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- 現行關卡
 
+# 這份研究量的是 2026-12-29 以前的舊關卡。關卡換成新規則後，舊條件降為參考（meets），這裡用它還原舊結果。
+OLD = (*vg.INFO_CHECKS, "plateau", "robust_drop_coins", "robust_drop_year", "robust_drop_days")
+
+
+def old_checks(res: dict) -> dict:
+    return {k: bool(res["checks"][k]["meets"] if k in vg.INFO_CHECKS else res["checks"][k]["passed"]) for k in OLD}
+
+
 def _one_gate(a) -> dict:
     name, frac, seed = a
     rng = np.random.default_rng([seed, TYPES.index(name), int(frac * 100)])
@@ -219,7 +227,7 @@ def _one_gate(a) -> dict:
         nb.append(draw(name, rng, mu, alt))
     rnd = big_random(name, rng)
     res = vg.evaluate(tr, random_baseline=rnd, neighbors=nb, cfg=vg.GateConfig(n_trials=N_NOW, risk=0.003))
-    c = {k: v["passed"] for k, v in res["checks"].items() if v["status"] in ("pass", "fail")}
+    c = old_checks(res)
     # 第一輪條件：單一分群（事件群／週）、前後兩半、贏對照（對照取獨立重抽的平均）
     ts = res["checks"]["cluster_t"]["per_clustering"]
     t1 = ts["進場日+方向"] if name in EVENT else ts["ISO週(進場)"]
@@ -227,7 +235,7 @@ def _one_gate(a) -> dict:
     h = len(order) // 2
     c["halves"] = bool(order[:h].mean() > 0 and order[h:].mean() > 0)
     c["beats_ctrl_mean"] = bool(tr["r_net"].mean() > max(0.0, rnd["r_net"].mean()))
-    return dict(type=name, frac=frac, t1=t1, t_min=res["checks"]["cluster_t"]["value"], full=res["passed"], **c)
+    return dict(type=name, frac=frac, t1=t1, t_min=res["checks"]["cluster_t"]["value"], full=all(c[k] for k in OLD), **c)
 
 
 def gate(reps: int = 150) -> pd.DataFrame:
@@ -253,7 +261,7 @@ def _one_cond(a) -> dict:
             tr = draw(name, rng, mu, src)
             nb = [draw(name, rng, mu, np.where(rng.random(len(slots)) < 0.6, src, rng.integers(0, len(blocks), len(slots)))) for _ in range(2)]
             res = vg.evaluate(tr, random_baseline=big_random(name, rng), neighbors=nb, cfg=vg.GateConfig(n_trials=N_NOW, risk=0.003))
-            c = {k: v["passed"] for k, v in res["checks"].items() if v["status"] in ("pass", "fail")}
+            c = old_checks(res)
             o = tr.sort_values("time")["r_net"].to_numpy()
             out.append(dict(type=name, frac=frac, halves=bool(o[: len(o) // 2].mean() > 0 and o[len(o) // 2:].mean() > 0), **c))
     return out

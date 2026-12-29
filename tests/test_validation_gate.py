@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from research.experiments import read_ledger
-from research.validation_gate import GateConfig, evaluate, report_md, run_cli
+from research.validation_gate import GateConfig, evaluate, family_p, report_md, run_cli
 
 
 def make_trades(n=2000, mean=0.2, seed=0, start="2021-01-01", end="2025-12-31", sd=1.0, n_symbols=40) -> pd.DataFrame:
@@ -20,7 +20,7 @@ def make_trades(n=2000, mean=0.2, seed=0, start="2021-01-01", end="2025-12-31", 
                         ).sort_values("exit_t").reset_index(drop=True)
 
 
-CFG = GateConfig(n_trials=1)
+CFG = GateConfig(n_trials=1, family_trials=1)
 
 
 def status(res, name):
@@ -31,48 +31,98 @@ def test_pure_noise_fails():
     res = evaluate(make_trades(mean=0.0, seed=1), cfg=CFG)
     assert not res["passed"]
     assert res["verdict"].startswith("FAIL")
-    assert status(res, "cluster_t") == "fail"
-    assert status(res, "deflated_sharpe") == "fail"
+    assert res["checks"]["cluster_t"]["meets"] is False
+    assert status(res, "family_p") == "fail"
 
 
 def test_clear_edge_passes_basic_checks_and_is_incomplete():
     res = evaluate(make_trades(mean=0.2, seed=2), cfg=CFG)
-    for name in ("n_trades", "mean_in_sample", "mean_oos", "cluster_t", "deflated_sharpe",
-                 "robust_drop_coins", "robust_drop_year", "robust_drop_days"):
+    for name in ("n_clusters", "family_p", "halves", "robust_drop_coins", "robust_drop_year", "robust_drop_days"):
         assert res["checks"][name]["passed"], (name, res["checks"][name])
-    assert res["passed"] and res["failed"] == []
-    # 沒給隨機基準／高原／基準帳本：略過，不算通過，結論是 incomplete
-    assert set(res["skipped"]) == {"beats_random", "plateau", "baseline_corr"}
+    assert res["failed"] == []
+    # 沒給對照／滑價加倍／高原／基準帳本：略過，不算通過，結論是 incomplete，passed 也必須是 False
+    assert not res["passed"]
+    assert set(res["skipped"]) == {"beats_control", "double_slippage", "plateau", "baseline_corr"}
     assert res["incomplete"] and res["verdict"].startswith("INCOMPLETE")
-    assert res["checks"]["beats_random"]["passed"] is False
+    assert res["checks"]["beats_control"]["passed"] is False
     c = res["checks"]["cluster_t"]
     assert set(c["per_clustering"]) == {"進場日+方向", "出場日+方向", "ISO週(進場)", "月(進場)"}
     assert c["value"] == min(c["per_clustering"].values())
     assert res["checks"]["sides"]["status"] == "info"
 
 
-def test_multiple_testing_threshold_tightens_with_trials():
-    tr = make_trades(mean=0.08, n=2000, seed=3)   # 最小 t 約 2.5～3.5：1 組時過 2.0，1,743 組時過不了
-    small = evaluate(tr, cfg=GateConfig(n_trials=1))["checks"]["cluster_t"]
-    assert 2.0 < small["value"] < 4.0 and small["passed"]
-    big = evaluate(tr, cfg=GateConfig(n_trials=1743))["checks"]["cluster_t"]
-    assert not big["passed"] and 3.9 < big["threshold"] < 4.1
+def test_family_count_tightens_but_ledger_total_does_not():
+    tr = make_trades(mean=0.08, n=2000, seed=3)
+    one = evaluate(tr, cfg=GateConfig(n_trials=1, family_trials=1))["checks"]["family_p"]
+    assert one["passed"]
+    assert not evaluate(tr, cfg=GateConfig(n_trials=1, family_trials=500))["checks"]["family_p"]["passed"]
+    # 帳本累計很大時，family_p 完全不變；累計 t 只列出來
+    big = evaluate(tr, cfg=GateConfig(n_trials=2181, family_trials=1))
+    assert big["checks"]["family_p"]["value"] == one["value"]
+    assert status(big, "cluster_t") == "info" and big["checks"]["cluster_t"]["meets"] is False
+    assert "cluster_t" not in big["failed"]
 
 
-def test_edge_only_before_oos_fails_oos():
-    a = make_trades(n=1500, mean=0.35, seed=4, start="2021-01-01", end="2023-12-31")
-    b = make_trades(n=500, mean=-0.15, seed=5, start="2024-01-01", end="2025-12-31")
+def test_missing_family_count_can_never_pass():
+    res = evaluate(**_complete(cfg=GateConfig(n_trials=1)))
+    assert not res["passed"] and res["incomplete"] and res["skipped"] == ["family_p"]
+
+
+def test_family_limit_is_2_5_percent_and_halved_for_few_clusters():
+    cfg = GateConfig(n_trials=1, family_trials=1)
+    assert (cfg.family_alpha, cfg.few_clusters, cfg.min_clusters) == (0.025, 50, 20)
+    many = evaluate(make_trades(mean=0.3, seed=30), cfg=cfg)["checks"]["family_p"]            # 60 個月
+    few = evaluate(make_trades(mean=0.3, seed=30, start="2023-01-01"), cfg=cfg)["checks"]["family_p"]   # 36 個月
+    assert many["threshold"] == pytest.approx(0.025) and few["threshold"] == pytest.approx(0.0125)
+
+
+def _events(n_ev, mean, seed, per=2, sd=0.6):
+    """事件型：每個事件同時 per 筆，間隔 11 天，結果高度相關。"""
+    rng = np.random.default_rng(seed)
+    t = pd.Timestamp("2022-01-03", tz="UTC") + pd.to_timedelta(np.repeat(np.arange(n_ev) * 11, per), unit="D")
+    x = np.repeat(rng.normal(mean, sd, n_ev), per) + rng.normal(0, 0.1, n_ev * per)
+    return pd.DataFrame({"symbol": [f"E{k}USDT" for k in range(n_ev * per)], "side": -1, "time": t, "exit_t": t + pd.Timedelta(days=5),
+                         "r_net": x, "event": np.repeat(np.arange(n_ev), per)})
+
+
+def test_event_strategy_can_pass_with_few_trades_but_needs_20_events():
+    ok = evaluate(_events(60, 0.6, 1), cfg=CFG)
+    assert ok["info"]["trades"] == 120 and ok["failed"] == []      # 舊規則 300 筆會直接擋掉
+    assert ok["checks"]["n_clusters"]["value"] == 60
+    small = evaluate(_events(15, 0.9, 1), cfg=CFG)
+    assert status(small, "n_clusters") == "fail" and not small["passed"]
+
+
+def test_duplicated_trades_in_one_event_do_not_help():
+    """同一事件的單複製 10 倍，p 不能變小（不能把相關的單當成獨立證據）。"""
+    ev = _events(60, 0.12, 5, per=1)
+    many = pd.concat([ev.assign(symbol=ev["symbol"] + str(k)) for k in range(10)], ignore_index=True)
+    a, b = (evaluate(x, cfg=CFG)["checks"]["family_p"]["value"] for x in (ev, many))
+    assert b == pytest.approx(a, rel=0.05)
+
+
+def test_zero_edge_false_pass_rate_is_near_limit():
+    """偏斜的事件（多數小賺、少數大賠）真實平均 0：20～50 群的混過率不可高過 2.5%。"""
+    rng = np.random.default_rng(7)
+    hit = 0
+    for k in range(300):
+        ev = _events(30, 0.0, k)
+        ev["r_net"] = np.repeat(rng.choice([0.5, -1.0], 30, p=[2 / 3, 1 / 3]), 2)
+        hit += family_p(ev, 1, GateConfig(n_trials=1), boot=2000)["passed"]
+    assert hit / 300 <= 0.025 + 0.018      # 加 2 個標準誤
+
+
+def test_bootstrap_resolution_scales_with_family_size():
+    """重抽次數固定時 p 有下限，組數多的家族會永遠過不了；很強的優勢配 700 組必須過得了。"""
+    assert evaluate(make_trades(mean=0.3, seed=31), cfg=GateConfig(n_trials=1, family_trials=700))["checks"]["family_p"]["passed"]
+
+
+def test_edge_only_in_first_half_fails_halves():
+    a = make_trades(n=1000, mean=0.5, seed=4, start="2021-01-01", end="2023-06-30")
+    b = make_trades(n=1000, mean=-0.15, seed=5, start="2023-07-01", end="2025-12-31")
     res = evaluate(pd.concat([a, b], ignore_index=True), cfg=CFG)
-    assert status(res, "mean_in_sample") == "pass"
-    assert status(res, "mean_oos") == "fail"
-    assert not res["passed"]
-
-
-def test_oos_needs_enough_trades():
-    a = make_trades(n=1500, mean=0.3, seed=6, start="2021-01-01", end="2023-12-31")
-    b = make_trades(n=50, mean=0.3, seed=7, start="2024-01-01", end="2025-12-31")
-    res = evaluate(pd.concat([a, b], ignore_index=True), cfg=CFG)
-    assert status(res, "mean_oos") == "fail"       # 平均為正但筆數 < min_trades/3
+    assert status(res, "halves") == "fail" and not res["passed"]
+    assert status(res, "mean_oos") == "info" and res["checks"]["mean_oos"]["meets"] is False
 
 
 def test_edge_concentrated_in_one_crash_day_fails_robustness():
@@ -81,7 +131,7 @@ def test_edge_concentrated_in_one_crash_day_fails_robustness():
     crash["time"] = pd.Timestamp("2025-10-10 00:00", tz="UTC")
     crash["exit_t"] = pd.Timestamp("2025-10-10 12:00", tz="UTC")
     res = evaluate(pd.concat([base, crash], ignore_index=True), cfg=CFG)
-    assert res["checks"]["n_trades"]["passed"]
+    assert res["checks"]["n_trades"]["meets"]
     assert res["info"]["mean_r"] > 0
     assert status(res, "robust_drop_days") == "fail"
     assert res["checks"]["robust_drop_days"]["value"] < 0
@@ -111,9 +161,18 @@ def test_random_baseline_paired_by_year():
     edge = make_trades(mean=0.2, seed=13)
     noise = make_trades(mean=0.0, seed=14)
     ok = evaluate(edge, random_baseline=noise, cfg=CFG)["checks"]["beats_random"]
-    assert ok["status"] == "pass" and ok["diff"] == pytest.approx(0.2, abs=0.1)
+    assert ok["status"] == "info" and ok["meets"] and ok["diff"] == pytest.approx(0.2, abs=0.1)
     bad = evaluate(noise, random_baseline=make_trades(mean=0.0, seed=15), cfg=CFG)["checks"]["beats_random"]
-    assert bad["status"] == "fail"
+    assert bad["status"] == "info" and not bad["meets"]
+
+
+def test_must_beat_every_control_and_survive_double_slippage():
+    edge = make_trades(mean=0.2, seed=13)
+    lo, hi = make_trades(mean=0.0, seed=14), make_trades(mean=0.4, seed=15)
+    assert status(evaluate(edge, random_baseline=[lo], cfg=CFG), "beats_control") == "pass"
+    assert status(evaluate(edge, random_baseline=[lo, hi], cfg=CFG), "beats_control") == "fail"
+    assert status(evaluate(edge.assign(r_slip2=edge["r_net"] - 0.05), cfg=CFG), "double_slippage") == "pass"
+    assert status(evaluate(edge.assign(r_slip2=edge["r_net"] - 0.5), cfg=CFG), "double_slippage") == "fail"
 
 
 def test_plateau():
@@ -126,17 +185,16 @@ def test_plateau():
     assert evaluate(main, neighbors=neg, cfg=CFG)["checks"]["plateau"]["status"] == "fail"
 
 
-def test_all_optional_checks_given_gives_full_verdict():
+def _complete(cfg=CFG) -> dict:
     main = make_trades(mean=0.2, seed=21)
-    res = evaluate(main, baseline=make_trades(mean=0.1, seed=22), random_baseline=make_trades(mean=0.0, seed=23),
-                   neighbors=[make_trades(mean=0.2, seed=24)], cfg=CFG)
+    return dict(trades=main.assign(r_slip2=main["r_net"] - 0.02), baseline=make_trades(mean=0.1, seed=22),
+                random_baseline=make_trades(mean=0.0, seed=23), neighbors=[make_trades(mean=0.2, seed=24)], cfg=cfg)
+
+
+def test_all_optional_checks_given_gives_full_verdict():
+    res = evaluate(**_complete())
     assert res["skipped"] == [] and not res["incomplete"]
     assert res["passed"] and res["verdict"].startswith("PASS")
-
-
-def test_too_few_trades_fails():
-    res = evaluate(make_trades(n=100, mean=0.5, seed=25), cfg=CFG)
-    assert status(res, "n_trades") == "fail"
 
 
 def test_missing_columns_raise():
@@ -165,10 +223,17 @@ def test_cli_logs_to_tmp_ledger(tmp_path, capsys):
     make_trades(mean=0.0, seed=27).to_csv(p, index=False)
     ledger = tmp_path / "ledger.csv"
     # 不帶 --log：不寫帳本
-    res = run_cli(["--trades", str(p), "--name", "noise", "--pool", "none", "--n-trials", "5", "--ledger", str(ledger)])
+    res = run_cli(["--trades", str(p), "--name", "noise", "--pool", "none", "--n-trials", "5", "--family-trials", "3", "--ledger", str(ledger)])
     assert not res["passed"] and "策略驗證關卡：noise" in capsys.readouterr().out
     assert not ledger.exists()
-    run_cli(["--trades", str(p), "--name", "noise", "--pool", "none", "--n-trials", "5", "--log", "--ledger", str(ledger)])
+    run_cli(["--trades", str(p), "--name", "noise", "--pool", "none", "--n-trials", "5", "--family-trials", "3", "--log", "--ledger", str(ledger)])
     rows = read_ledger(ledger)
     assert len(rows) == 1 and rows[0]["family"] == "noise" and rows[0]["verdict"] == "fail"
     assert rows[0]["trades"] == "2000"
+
+
+def test_cli_incomplete_is_logged_as_info(tmp_path):
+    q, led = tmp_path / "edge.csv.gz", tmp_path / "l2.csv"
+    make_trades(mean=0.3, seed=28).to_csv(q, index=False)
+    res = run_cli(["--trades", str(q), "--name", "edge", "--pool", "none", "--log", "--ledger", str(led)])
+    assert not res["passed"] and read_ledger(led)[0]["verdict"] == "info"
