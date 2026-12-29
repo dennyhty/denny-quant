@@ -1714,7 +1714,7 @@ class LiveBroker:
             if not self._make_room(pos, n, name, notify):
                 pos["tp_short"] = True
                 return None
-            qty = min(pos["slices"][n], pos["remaining"])
+            qty = min(self._tp_qty(pos, n), pos["remaining"])
             if qty <= pos["step"] / 2:  # 撤單時才發現已經成交完了
                 return None
             px = self.client.price(pos["symbol"])
