@@ -770,7 +770,7 @@ function openTrade() {
   const [sym, iv, side, sec, strat] = id.split("|");
   const strategy = strat || "vegas_trend";
   // 新幣做空、下架做空不在訊號列表上（只有交易程式看得到），這兩種永遠走這張說明
-  const OFF_LIST = { new_listing: "新幣做空", delist_short: "下架做空" };
+  const OFF_LIST = { new_listing: "新幣做空", delist_short: "下架做空", upbit_listing: "Upbit 開盤做空" };
   const title = OFF_LIST[strategy] || ((state.strategies || {})[strategy] || {}).title || strategy;
   const gone = OFF_LIST[strategy] ? "這個策略的單不會出現在訊號列表上" : "這張單的訊號已經不在列表上（列表只留近期訊號）";
   const head = sym && sec ? `${esc(sym.replace("USDT", "/USDT"))} ${esc(lbl(iv))} ${side === "LONG" ? "做多" : "做空"}（${esc(title)}）` : "這張單";
