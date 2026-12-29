@@ -1,8 +1,9 @@
 /* 交易訊號網頁：幣安 USDT 永續合約的實盤維加斯 4H / 2H。資料來自 data/*.json（GitHub 排程更新）或本機 signal_server.py 的 /api/*。 */
 "use strict";
 
-const TZ = "Asia/Taipei";
-const TZ_SHIFT = 8 * 3600; // 圖表用 UTC+8 顯示
+// 依瀏覽器的時區顯示（Denny 在 UTC+7；原本寫死台北時間會差一小時）
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Taipei";
+const TZ_SHIFT = -new Date().getTimezoneOffset() * 60; // 圖表和其他時間一樣用瀏覽器時區（秒）
 const INTERVAL_SEC = { "15M": 900, "30M": 1800, "60M": 3600, "2H": 7200, "4H": 14400, "8H": 28800, "12H": 43200, "1D": 86400 };
 const LABEL = { "60M": "1H" };
 const KIND_TEXT = { TP1: "TP1 觸及", TP2: "TP2 觸及", TP3: "TP3 觸及", STOP_MOVED: "保護止損移動",
@@ -76,7 +77,7 @@ const closeTime = (ms, iv) => ms + barMs(iv);
 function hhmm(ms) { return fmtTime(ms, false).slice(11); }
 /** 事件發生在哪根 K 線：「10/13 10:00–12:00」。 */
 function barRange(ms, iv) { return `${fmtShort(ms)}–${hhmm(closeTime(ms, iv))}`; }
-/** 事件實際被偵測到的時間（台北時間）。網站每 15 分鐘掃一次，所以和真正觸價最多差 15 分鐘左右；
+/** 事件實際被偵測到的時間（瀏覽器時區）。網站每 15 分鐘掃一次，所以和真正觸價最多差 15 分鐘左右；
  * 第一次上線補記的舊事件沒有偵測時間，改顯示它發生在哪根 K 線。 */
 function eventTime(sid, kind, t) {
   const iv = ivOfId(sid);
@@ -196,34 +197,23 @@ async function refresh() {
 
 // ---------- 列表 ----------
 const fmtR = (x) => (x == null ? "—" : `${x >= 0 ? "+" : ""}${x.toFixed(3)}R`);
-/** 網站訊號紀錄：網站上出現過的每個訊號照規則跟單的結果（ledger）。
- * 2026-10-12 RSI 收緊之前有幾筆舊規則才會進的單（excluded），不算進來。 */
-function ledgerFor(iv) {
-  const groups = (state.ledger || {}).groups || {};
-  const t = { trades: 0, wins: 0, sum_r: 0, open: 0 };
-  for (const name of Object.keys(state.strategies).filter((n) => isLive(n))) {
-    for (const x of usedIvs().filter((x) => iv === "ALL" || x === iv)) {
-      const g = groups[`${name}|crypto|${x}`];
-      if (!g || !g.all) continue;
-      const ex = g.excluded || { trades: 0, wins: 0, sum_r: 0, open: 0 };
-      for (const k of Object.keys(t)) t[k] += (g.all[k] || 0) - (ex[k] || 0);
-    }
-  }
-  return t;
-}
-
-/** 列表上方一塊小摘要：實盤規則回測 + 網站訊號紀錄，詳細的在「績效」分頁。 */
+/** 列表上方一塊小摘要：實盤規則回測 + 幣安實盤，詳細的在「績效」分頁。 */
 function renderStats() {
   const bt = btFor(ivFilter);
-  const lg = ledgerFor(ivFilter);
+  // 只顯示實盤（Denny 2026-12-27）：原本這格是「每個訊號都跟」的假設結果，和實盤差很多，容易看錯
+  // 選了週期就和左邊同一個策略比（4H/2H = 維加斯、1D = 日線吞沒；新幣、下架做空的單也記成 4H，要排掉）；全部週期 = 全部策略
+  const wantStrat = ivFilter === "1D" ? "engulf_1d" : "vegas_trend";
+  const ivOk = (x) => ivFilter === "ALL" || (x.interval === ivFilter && (x.strategy || "vegas_trend") === wantStrat);
+  const led = liveBook ? (liveBook.ledger || []).filter(ivOk) : null;
+  const lv = led && { n: led.length, wins: led.filter((x) => x.r > 0).length, sum: led.reduce((t, x) => t + (x.r || 0), 0),
+    open: (liveBook.positions || []).filter(ivOk).length };   // 含掛單，和績效頁的「持倉」同一個數
   const name = ivFilter === "ALL" ? "4H + 2H" : lbl(ivFilter);
-  const since = (state.ledger || {}).since;
   $("stats").innerHTML = `<div class="sum-row">
       <div><span class="muted">實盤規則回測 · ${name}</span>${bt ? `<b>${bt.trades.toLocaleString()} 筆 · 勝率 ${(bt.win_rate * 100).toFixed(0)}% · 每筆 ${fmtR(bt.avg_r)}</b>
         <span class="muted">${bt.start.slice(0, 7)} ~ ${bt.end.slice(0, 7)}，最大回撤 ${bt.max_dd_pct.toFixed(0)}%（每筆風險 0.3%）</span>` : "<b>—</b>"}</div>
-      <div><span class="muted">網站訊號紀錄${since ? `（${fmtTime(since, false).slice(0, 10)} 起）` : ""}</span>
-        <b>${lg.trades} 筆${lg.trades ? ` · 勝率 ${(lg.wins / lg.trades * 100).toFixed(0)}% · 每筆 ${fmtR(lg.sum_r / lg.trades)}` : ""}</b>
-        <span class="muted">持倉中 ${lg.open} 筆</span></div>
+      <div><span class="muted">幣安實盤（已平倉）${ivFilter === "ALL" ? " · 全部策略" : ""}</span>
+        <b>${lv ? `${lv.n} 筆${lv.n ? ` · 勝率 ${(lv.wins / lv.n * 100).toFixed(0)}% · 每筆 ${fmtR(lv.sum / lv.n)}` : ""}` : "—"}</b>
+        <span class="muted">${lv ? `持倉 ${lv.open} 張` : "還沒拿到交易程式的紀錄"}</span></div>
     </div>
     <a class="sum-link" href="#perf">幣安自動交易和完整回測 →</a>`;
 }
@@ -386,7 +376,7 @@ function renderDetailHead() {
   $("detail-head").innerHTML = `<div class="dh">
     <div class="row1"><span class="pair">${pair(s.symbol)}</span><span class="chip">${s.label}</span>${advChip(s)}${skipChip(s)}
       <span class="dir ${s.side === "LONG" ? "up" : "down"}">${s.side}</span></div>
-    <div class="muted">訊號時間 ${fmtTime(s.time)}（${s.label} K 線收盤確認）· UTC+8</div>
+    <div class="muted">訊號時間 ${fmtTime(s.time)}（${s.label} K 線收盤確認）</div>
     <div class="prices"><div><span class="muted">${s.exit && s.exit.limit ? "掛單價" : "訊號價格"}</span><b class="num">${fp(s.price)}</b></div>
       <div><span class="muted">現價</span><b class="num ${priceMove(s, price) >= 0 ? "up" : "down"}">${fp(price, s.price)}</b></div></div>
     <details><summary>RSI 與策略資訊</summary><div class="kv num">
@@ -656,7 +646,7 @@ function handleNotifications() {
   const notes = liveNotes();
   const seen = lastSeen();
   const unread = notes.filter((n) => !n.initial && n.created > seen).length;
-  $("badge").textContent = unread;
+  $("badge").textContent = unread > 99 ? "99+" : unread;
   $("badge").classList.toggle("hidden", unread === 0);
   if (notified === null) { notified = new Set(notes.map((n) => n.id)); return; }
   for (const n of notes) {
@@ -675,7 +665,7 @@ function renderNotes() {
     <div class="note ${!n.initial && n.created > seen ? "new" : ""}" data-id="${esc(n.signal_id)}">
       <div>${esc(n.text)}</div><div class="t num">${eventTime(n.signal_id, n.kind, n.time)} · ${KIND_TEXT[n.kind] || n.kind}</div></div>`).join("") ||
     `<div class="empty">還沒有通知</div>`;
-  $("notif-list").insertAdjacentHTML("afterbegin", `<div class="muted" style="padding:4px 0 8px">時間是台北時間（UTC+8），網站偵測到事件的時間；每 15 分鐘掃一次（:00、:15、:30、:45 後 15 秒），止盈止損和實際觸價最多差 15 分鐘左右；新訊號在 K 線收盤後約 1 分鐘推播，網站晚幾分鐘出現。</div>`);
+  $("notif-list").insertAdjacentHTML("afterbegin", `<div class="muted" style="padding:4px 0 8px">時間是你這台裝置的時區，網站偵測到事件的時間；每 15 分鐘掃一次（:00、:15、:30、:45 後 15 秒），止盈止損和實際觸價最多差 15 分鐘左右；新訊號在 K 線收盤後約 1 分鐘推播，網站晚幾分鐘出現。</div>`);
   const perm = "Notification" in window ? Notification.permission : "unsupported";
   $("notif-perm").classList.toggle("hidden", perm === "granted" || perm === "unsupported");
 }

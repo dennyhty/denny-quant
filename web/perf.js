@@ -13,9 +13,10 @@
   const px = (x) => (x == null || !isFinite(x) ? "—" : String(Number(Number(x).toPrecision(6))));
   const pctOf = (x, d = 1) => (x == null ? "—" : `${(x * 100).toFixed(d)}%`);
   const cls = (x) => (x == null ? "" : x > 0 ? "up" : x < 0 ? "down" : "");
-  const tw = (ms) => new Intl.DateTimeFormat("zh-TW", { timeZone: "Asia/Taipei", month: "2-digit", day: "2-digit",
+  const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Taipei";   // 依瀏覽器時區
+  const tw = (ms) => new Intl.DateTimeFormat("zh-TW", { timeZone: TZ, month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
-  const twDate = (ms) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Taipei" }).format(new Date(ms));
+  const twDate = (ms) => new Intl.DateTimeFormat("sv-SE", { timeZone: TZ }).format(new Date(ms));
   const coin = (sym) => String(sym).replace(/USDT$/, "");
   const sideTag = (s) => `<span class="side ${s}">${s === "LONG" ? "做多" : "做空"}</span>`;
   const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
@@ -159,8 +160,8 @@
     const stratRows = STRATS.map(([name, title, ref, link]) => {
       const s2 = traderStats(of(ledger, name)), held = of(open, name);
       return `<tr><td><a href="${link}">${h(title)}</a></td><td class="num">${s2.n}</td><td class="num">${s2.n ? pctOf(s2.win, 0) : "—"}</td>
-        <td class="num ${s2.n ? cls(s2.avg) : ""}">${s2.n ? sgn(s2.avg, 3, "R") : "—"}</td><td class="num ${s2.n ? cls(s2.total) : ""}">${s2.n ? sgn(s2.total, 2, "R") : "—"}</td>
-        <td class="num">${held.length}</td><td class="num muted">${ref ? pctOf(ref.win_rate, 0) : "—"}</td><td class="num muted">${ref ? sgn(ref.avg_r, 3, "R") : "—"}</td></tr>`;
+        <td class="num ${s2.n ? cls(s2.avg) : ""}">${s2.n ? sgn(s2.avg, 3, "R") : "—"}</td><td class="num hide-sm ${s2.n ? cls(s2.total) : ""}">${s2.n ? sgn(s2.total, 2, "R") : "—"}</td>
+        <td class="num">${held.length}</td><td class="num muted hide-sm">${ref ? pctOf(ref.win_rate, 0) : "—"}</td><td class="num muted">${ref ? sgn(ref.avg_r, 3, "R") : "—"}</td></tr>`;
     }).join("");
     const lastScan = Math.max(0, ...Object.values(b.processed || {}));
     const stale = Date.now() - (b.updated || 0) > 3 * 3600e3;
@@ -172,7 +173,7 @@
       <div class="panel">
         <div class="row-between"><h3>幣安${MODE_LABEL[mode]}</h3>
           <span class="chip ${stale ? "warn-chip" : ""}">${stale ? "紀錄超過 3 小時沒更新" : "運作中"}${b.paused ? "・已暫停開新倉" : ""}</span></div>
-        <p class="muted">紀錄更新 ${b.updated ? tw(b.updated) : "—"}・最後掃描的 K 線收盤 ${lastScan ? tw(lastScan) : "—"}（台北時間）${hbText ? "・" + hbText : ""}</p>
+        <p class="muted">紀錄更新 ${b.updated ? tw(b.updated) : "—"}・最後掃描的 K 線收盤 ${lastScan ? tw(lastScan) : "—"}（你的時區）${hbText ? "・" + hbText : ""}</p>
         ${tiles([
           ["已平倉", `${st.n} 筆`],
           ["勝率", pctOf(st.win)],
@@ -186,8 +187,8 @@
         ${st.n < 30 ? `<p class="warn">只有 ${st.n} 筆，勝率和平均 R 的誤差很大（100 筆時平均 R 的誤差約 ±0.15R），先看有沒有照規則執行，不要急著和回測比高低。</p>` : ""}
       </div>
       <div class="panel"><h3>各策略：實盤對回測</h3>
-        <div class="tbl"><table><thead><tr><th>策略</th><th class="num">已平倉</th><th class="num">勝率</th><th class="num">每筆</th><th class="num">累計</th>
-          <th class="num">持倉</th><th class="num">回測勝率</th><th class="num">回測每筆</th></tr></thead><tbody>${stratRows}</tbody></table></div>
+        <div class="tbl"><table><thead><tr><th>策略</th><th class="num">已平倉</th><th class="num">勝率</th><th class="num">每筆</th><th class="num hide-sm">累計</th>
+          <th class="num">持倉</th><th class="num hide-sm">回測勝率</th><th class="num">回測每筆</th></tr></thead><tbody>${stratRows}</tbody></table></div>
         <p class="muted">上面的總計是所有策略合在一起。每個策略的筆數都還少，和回測差一些是正常的；點策略名稱看它的回測。</p></div>
       <div class="panel"><h3>累計 R（已平倉）</h3><div id="tr-curve" class="chart-box"></div>
         ${ledger.length ? "" : `<p class="muted">還沒有平倉的單。</p>`}</div>
@@ -217,12 +218,14 @@
 
   function openTable(open) {
     if (!open.length) return `<p class="muted">沒有持倉。</p>`;
+    // 手機只看得到前幾欄：浮動和已到的止盈最常看，排在進場價、止損價前面
     const rows = [...open].sort((a, b) => (b.opened || 0) - (a.opened || 0)).map((p) => `<tr>
       <td><b>${h(coin(p.symbol))}</b> <span class="chip">${h(p.interval)}</span>${stratChip(p)}</td><td>${sideTag(p.side)}</td>
-      <td class="num">${p.pending ? "掛單 " : ""}${px(p.entry)}</td><td class="num">${px(p.stop)}</td>
+      <td class="num ${cls(p.r_est)}">${p.pending ? `<span class="muted">掛單中</span>` : sgn(p.r_est, 2, "R")}</td>
       <td>${p.tps_hit ? `TP${p.tps_hit}` : "—"}</td>
-      <td class="num ${cls(p.r_est)}">${sgn(p.r_est, 2, "R")}</td><td class="muted">${p.opened ? tw(p.opened) : ""}</td></tr>`).join("");
-    return `<div class="tbl"><table><thead><tr><th>幣</th><th>方向</th><th>進場</th><th>止損</th><th>已到</th><th>浮動</th><th>開倉</th></tr></thead>
+      <td class="num">${px(p.entry)}</td><td class="num">${px(p.stop)}</td>
+      <td class="muted">${p.opened ? tw(p.opened) : ""}</td></tr>`).join("");
+    return `<div class="tbl"><table><thead><tr><th>幣</th><th>方向</th><th class="num">浮動</th><th>已到</th><th class="num">進場</th><th class="num">止損</th><th>開倉</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
   }
 
