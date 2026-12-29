@@ -103,7 +103,7 @@ def build(state_dir: Path) -> dict:
         books[mode] = {
             "updated": int(path.stat().st_mtime * 1000),
             "processed": data.get("processed", {}),
-            "paused": (state_dir / "pause").exists(),
+            "paused": (state_dir / "pause").exists() or (state_dir / f"pause-{mode}").exists(),  # 和交易程式的 paused() 一樣
             "heartbeat": heartbeat(state_dir, mode),
             "positions": [position(p, prices or {}) for p in data.get("positions", {}).values()],
             "skipped": data.get("skipped", {}),  # 沒開單的原因（資金費率、已有持倉、暫停…），網站標在訊號上
