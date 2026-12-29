@@ -88,9 +88,11 @@ def test_live_rows_drops_only_observation_rows_and_keeps_live_numbers():
     book = [row(1, "vegas_trend", "crypto", 1.0), row(2, "vegas_trend", "crypto", -1.0), row(3, "vegas_trend", "crypto", None),
             row(4, "engulf_1d", "crypto", 0.5), row(5, "smc_sweep", "crypto", 2.0), row(6, "vegas_trend", "stock", 3.0),
             row(7, "oi_build", "commodity", None)]
-    kept = signal_snapshot.live_rows(book, ["vegas_trend", "engulf_1d"])
+    kept = signal_snapshot.live_rows(book)
     assert [e["id"] for e in kept] == ["1", "2", "3", "4"]
     before, after = ledger_mod.summary(book)["groups"], ledger_mod.summary(kept)["groups"]
     assert set(after) == {"vegas_trend|crypto|4H", "engulf_1d|crypto|4H"}
     assert all(after[k] == before[k] for k in after)
-    assert signal_snapshot.live_rows([], ["vegas_trend"]) == []
+    assert signal_snapshot.live_rows([]) == []
+    # 不在舊觀察組名單裡的策略（例如以後的新策略）不能被洗掉
+    assert signal_snapshot.live_rows([row(9, "new_strategy", "crypto", 1.0)])
