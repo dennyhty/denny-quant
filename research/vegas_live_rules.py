@@ -8,11 +8,12 @@
 python -c "import research.vegas_divergence as v; v.ADV_FLOOR = 0; v.run().to_csv('output/vd_trades.csv.gz', index=False)"
 python -m research.funding_rs_filter run
 python -c "from research.funding_breadth import breadth; breadth().to_csv('output/fb_breadth.csv.gz', index=False)"
-python -m research.vegas_live_rules          → output/vegas_live_rules.json、reports/signals/report_vegas_live_rules_20261229.md 用的數字
+python -m research.vegas_live_rules [--write-site]   → output/vegas_live_rules.json、reports/signals/report_vegas_live_rules_20261229.md 用的數字
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
@@ -22,7 +23,7 @@ import pandas as pd
 from research.filter_compare import flags
 from research.funding_breadth import attach_b
 from research.pit_backtest import book
-from research.site_performance import RISK, btc_daily, clean, daily_returns, metrics, recent, yearly
+from research.site_performance import btc_daily, clean, metrics, recent, write_site, yearly
 from research.vegas_extras import OUT
 
 SITE = Path("web/perf/vegas_backtest.json")
@@ -37,10 +38,27 @@ def live_book(tr: pd.DataFrame, rcol: str) -> pd.DataFrame:
     return b.sort_values(["exit_t", "time"]).reset_index(drop=True)
 
 
-def main() -> None:
+def site_books(tr: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    b = live_book(tr, "r_net")
+    return {"4H+2H": b, "4H": b[b["interval"] == "4H"].reset_index(drop=True), "2H": b[b["interval"] == "2H"].reset_index(drop=True)}
+
+
+def load() -> pd.DataFrame:
     tr = pd.read_csv(OUT / "frs_trades.csv.gz", parse_dates=["time", "exit_t"])
     br = pd.read_csv(OUT / "fb_breadth.csv.gz", parse_dates=["t"])
     tr["B"] = attach_b(tr, br)
+    return tr
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--write-site", action="store_true", help="同時產生網站用的 web/perf/vegas_backtest.json 和 summary.json 的維加斯三項")
+    ap.add_argument("--site-out", type=Path, default=Path("web/perf/vegas_backtest.json"))
+    a = ap.parse_args()
+    tr = load()
+    if a.write_site:
+        write_site(site_books(tr), a.site_out, {"source": "live_rules", "skip_neg_funding_short": True,
+                                                "market_neg_funding_max": 0.40, "min_adv": 30e6, "costs": True})
     res = {"signals": len(tr)}
     for name, col in (("net", "r_net"), ("gross", "r")):
         b = live_book(tr, col)
