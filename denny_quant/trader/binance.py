@@ -330,17 +330,23 @@ class BinanceFutures:
         return out
 
     def position_amount(self, symbol: str, position_side: str) -> float | None:
-        """這個合約這一邊的持倉數量；0.0 = 確定沒有。回應是空的或看不懂時回 None（正常會列出所有合約，不能當成沒有倉位）。"""
+        """這個合約這一邊的持倉數量；0.0 = 確定沒有（那一列明寫 0）。
+        回應是空的、看不懂、或根本沒有這一列時回 None（正常會列出所有合約，漏掉不能當成沒有倉位）。"""
         rows = self._request("GET", "/fapi/v2/positionRisk", signed=True)
         if not isinstance(rows, list) or not rows:
             return None
-        total = 0.0
+        total = None
         for p in rows:
             if p.get("symbol") == symbol and p.get("positionSide") in (position_side, "BOTH", None):
                 if p.get("positionAmt") in (None, ""):
                     return None
-                total += abs(float(p["positionAmt"]))
+                total = (total or 0.0) + abs(float(p["positionAmt"]))
         return total
+
+    def position_symbols(self) -> set:
+        """倉位清單裡列了哪些合約（含數量 0 的）；回應看不懂回空的。"""
+        rows = self._request("GET", "/fapi/v2/positionRisk", signed=True)
+        return {p.get("symbol") for p in rows if isinstance(p, dict)} if isinstance(rows, list) else set()
 
     def position_risk(self) -> dict[tuple[str, str], dict]:
         """(代號, LONG/SHORT) → {"amt": 數量, "liq": 強平價, "entry": 均價, "margin": 逐倉保證金}。只列有倉位的。"""
@@ -402,6 +408,9 @@ class BinanceFutures:
                     err = e
                 except BinanceError as e:
                     if not (dup_ok and e.code == DUPLICATE):
+                        if err is not None and path.endswith("/algoOrder"):
+                            # 前一次結果不明：這次被拒不代表前一張不在（可能已掛上、只是還查不到），不能當成乾淨的拒絕
+                            raise OrderUnknown(f"{err}；重送被拒：{e}") from e
                         raise
                     try:
                         found = lookup()
