@@ -532,3 +532,19 @@ def test_one_failed_open_orders_query_does_not_orphan_limit_tps(tmp_path):
     fail_once(ex, "open_orders")
     rounds(tr)
     assert list(tr.store.positions.values()) == [a] and mismatches(tr, ex) == []
+
+
+def test_stop_missing_from_list_but_alive_is_cancelled_when_the_trade_ends(tmp_path):
+    """掛單清單漏了還活著的止損（查單是 NEW），同一輪這張單結束：止損要撤掉，不能留在交易所上。"""
+    from unittest.mock import MagicMock
+
+    from denny_quant.trader.bot import Config, LiveBroker
+    client = MagicMock()
+    client.open_conditionals.return_value = []
+    client.algo_order.return_value = {"algoId": 7, "algoStatus": "NEW", "triggerPrice": "96"}
+    br = LiveBroker(client, client, Config())
+    br.begin_step()
+    pos = {"symbol": "XUSDT", "side": "LONG", "stop_id": 7, "tp_ids": []}
+    assert br.status(pos, 7) == ("open", 0.0)
+    br._cancel_orders(pos)
+    client.cancel_conditional.assert_called_once_with(7)

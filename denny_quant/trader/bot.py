@@ -393,6 +393,11 @@ class Outage:
         self.since, self.reason, self.alerted = None, "", False
 
 
+def _clean_err(e) -> str:
+    """錯誤文字拿掉網址參數（時間戳、簽章）和物件位址：每次都不同，會讓「同樣的錯誤只推一次」失效，簽章也不該進推播。"""
+    return re.sub(r" at 0x[0-9a-fA-F]+", "", re.sub(r"(/[\w/.-]+)\?[^\s)'\"]+", r"\1", str(e)))
+
+
 def _pair(sym: str) -> str:
     return sym.replace("USDT", "/USDT")
 
@@ -930,7 +935,7 @@ class Trader:
                     return
                 planned = isinstance(e, PlannedExit)
                 # 連線錯誤的文字帶整串網址（時間戳、簽章每次不同）：拿掉，不然「同樣的錯誤只推一次」比不出來，簽章也不該進推播
-                msg = f"{_pair(pos['symbol'])} {_pslot(pos)}{'：' if planned else ' 管理失敗：'}" + re.sub(r"(/[\w/.-]+)\?[^\s)'\"]+", r"\1", str(e))
+                msg = f"{_pair(pos['symbol'])} {_pslot(pos)}{'：' if planned else ' 管理失敗：'}{_clean_err(e)}"
                 if isinstance(e, BinanceError):
                     msg += f"（程式記錄剩 {pos.get('remaining'):g}，止損 {pos.get('stop'):.6g}）"
                 if not (planned and e.done):  # 已經平完就不算這輪失敗；沒平完的要算，卡太久才會提醒
@@ -1455,6 +1460,7 @@ class LiveBroker:
                     ids.append(aid)
             return "filled", price
         if st == "NEW":  # 掛單清單漏了它（清單慢幾秒），但單子還活著：不能當成不見再補一張，舊的會變成沒人管的止損
+            self.open_ids(pos["symbol"]).add(oid)  # 這輪稍後平倉時 _cancel_orders 只撤清單裡有的，要補進去才撤得到
             return "open", 0.0
         return ("pending" if st == "TRIGGERING" else "gone"), price
 
@@ -1557,11 +1563,12 @@ class LiveBroker:
             try:
                 self.client.add_position_margin(sym, sd, amount)
             except Exception as e:  # 結果不明（逾時）也在這裡：一個幣出錯不能讓其他幣這小時都不檢查
-                key = (sym, sd, str(e))
+                err = _clean_err(e)
+                key = (sym, sd, err)
                 if key not in self._topup_err:
                     self._topup_err.add(key)
-                    print(f"{sym} {sd} 補保證金失敗: {e}", flush=True)
-                    notify(f"{pair} {side_text}：強平價 {liq:.6g} 比止損 {stop:.6g} 近，補逐倉保證金失敗：{e}")
+                    print(f"{sym} {sd} 補保證金失敗: {err}", flush=True)
+                    notify(f"{pair} {side_text}：強平價 {liq:.6g} 比止損 {stop:.6g} 近，補逐倉保證金失敗：{err}")
                 continue
             try:  # 補完再查一次只是為了推播；查不到不能說成補失敗，不然下小時會再補一次
                 new = self.client.position_risk().get((sym, sd), {}).get("liq") or 0
