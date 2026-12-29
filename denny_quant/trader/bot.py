@@ -772,6 +772,10 @@ class Trader:
                 t0 = self.upbit_feed.first_candle(base, now)
             except ub.TooOld:  # 不是剛開的市場（例如下架後重新上架、清單暫時缺漏）：只算這個市場不做，不算 Upbit 故障
                 return done("不是剛開的市場（第一根 K 線太舊），不做")
+            except Exception as e:  # 同一個市場一直查不到（例如列出後又被撤掉，K 線回 404）：超過 24 小時就放棄，免得永遠卡在待處理、一直報故障
+                if now - st["seen"] > ub.GIVE_UP:
+                    return done(f"超過 24 小時一直查不到第一根 K 線（{e}），放棄")
+                raise
             if t0 is None:  # 市場列出來了但還沒開始交易
                 if now - st["seen"] > ub.GIVE_UP:
                     return done("列出來超過 24 小時還沒有成交，放棄")

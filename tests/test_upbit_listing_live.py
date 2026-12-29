@@ -404,3 +404,17 @@ def test_old_market_that_reappears_is_skipped_without_an_outage(tmp_path, monkey
     up.first_candle = lambda base, now: (_ for _ in ()).throw(ub.TooOld("old"))
     at(tr, clock, ENTRY)
     assert not ex.positions() and "太舊" in sink[-1] and not tr.store.upbit["pending"] and tr._upbit_out.since is None
+
+
+def test_market_whose_candles_always_fail_is_dropped_after_a_day(tmp_path, monkeypatch):
+    ex, up = Venue(), Upbit()
+    tr, sink, clock = started(tmp_path, monkeypatch, ex, up)
+    up.markets.add("AAA")
+    up.first_candle = lambda base, now: (_ for _ in ()).throw(RuntimeError("Upbit HTTP 404"))
+    at(tr, clock, T0)
+    assert "AAA" in tr.store.upbit["pending"]
+    at(tr, clock, T0 + ub.DAY + 60_000)
+    assert not tr.store.upbit["pending"] and "放棄" in sink[-1]
+    up.markets.discard("AAA")
+    at(tr, clock, T0 + ub.DAY + 120_000)
+    assert tr._upbit_out.since is None
