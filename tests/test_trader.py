@@ -238,6 +238,10 @@ class FakeExchange:
              "commission": str(q * o["price"] * 0.0002), "commissionAsset": "USDT"})
 
     def order_by_id(self, symbol, oid):
+        if oid not in getattr(self, "orders", {}) and oid in self.trades:  # 條件單觸發後送出的市價單：幣安查得到
+            q = sum(float(t["qty"]) for t in self.trades[oid])
+            px = self.trades[oid][0]["price"] if self.trades[oid] else "0"
+            return {"orderId": oid, "status": "FILLED", "executedQty": str(q), "avgPrice": px, "symbol": symbol}
         return self._view(oid)
 
     def cancel_order(self, symbol, oid):
