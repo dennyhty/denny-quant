@@ -13,8 +13,9 @@ import pytest
 import requests
 
 from denny_quant.signals.strategy import LONG, SHORT, Signal
-from denny_quant.trader.binance import BAN_MARGIN, BinanceError, BinanceFutures
+from denny_quant.trader.binance import BAN_MARGIN, BinanceError, BinanceFutures, OrderUnknown
 from denny_quant.trader.bot import Config, LiveBroker, Notifier, PaperBroker, Trader
+from denny_quant.trader.risk import RiskRules
 from denny_quant.trader.sizing import Filters, parse_filters, plan_size
 
 T0 = pd.Timestamp("2026-10-19 08:00", tz="UTC")
@@ -746,3 +747,126 @@ def test_plan_size_stays_inside_risk_and_max_qty(eq, price, stop, step):
     if size:
         assert size.steps * step <= 1e8 and size.risk_frac <= 0.01 + 1e-9
         assert sum(size.slices) == size.steps and min(size.slices) >= 1
+
+
+# ====================================================================
+# 200 但讀不出來：不重送、查單讀不出來也不能當成「沒有成交」
+# ====================================================================
+@pytest.mark.parametrize("executed", [True, False])
+def test_unreadable_200_never_resends_a_market_entry(tmp_path, clock, executed):
+    """查單一直慢 20 秒（-2013）：不管其實有沒有成交，市價進場只送一次；成交的話查到後接手。"""
+    tr, ex, sink = setup(tmp_path, clock)
+    ex.not_indexed = 20.0
+    ex.fault = once("POST", "/order", Lost(reply(200, HTML)) if executed else reply(200, HTML))
+    tr.try_open(signal())
+    assert any("結果不明" in m for m in sink) and not any("開倉失敗" in m for m in sink)
+    manage(tr, clock, 3)
+    entries = [c for c in ex.sent("POST", "/order") if c[3]["type"] == "MARKET"]
+    assert len(entries) == 1 and not tr.store.entering
+    assert ex.live() == (pytest.approx(0.625) if executed else 0) and protected(ex)
+
+
+@pytest.mark.parametrize("executed", [True, False])
+def test_unreadable_200_on_the_chase_order_is_not_resent(tmp_path, clock, executed):
+    """限價進場成交一部分，剩下改市價時回 200 但讀不出來、20 秒內查不到：不能再送一次市價單。
+    沒成交的那種，30 秒後放掉剩下的，用已成交的部分掛止損。"""
+    tr, ex, sink = setup(tmp_path, clock, maker=True)
+    tr.try_open(signal())
+    (pos,) = tr.store.positions.values()
+    ex.fill(ex.orders[pos["pending"]["order"]], 0.3, 100.0)
+    ex.not_indexed = 20.0
+    ex.fault = once("POST", "/order", Lost(reply(200, "")) if executed else reply(200, ""), lambda q: q["type"] == "MARKET")
+    pos["pending"]["deadline"] = 0
+    manage(tr, clock, 1, gap=25)
+    manage(tr, clock, 12, gap=5)
+    assert len([c for c in ex.sent("POST", "/order") if c[3]["type"] == "MARKET"]) == 1
+    (pos,) = tr.store.positions.values()
+    assert not pos.get("pending") and protected(ex)
+    assert pos["remaining"] == pytest.approx(ex.live()) == pytest.approx(0.625 if executed else 0.3)
+
+
+def test_503_on_market_order_still_resends_a_close_but_unreadable_200_does_not(clock):
+    """平倉的市價單：503 又查無此單會重送（原本的行為不變）；200 但讀不出來就不重送，交給上層之後再查。"""
+    for fault, posts in ((reply(503, ""), 2), (reply(200, ""), 1)):
+        ex = FakeBinance(clock)
+        ex.pos[LONG_KEY] = 1.0
+        ex.fault = once("POST", "/order", fault)
+        try:
+            client(ex).market_order("XUSDT", "SELL", "LONG", "0.5", "c1")
+        except OrderUnknown:
+            assert posts == 1
+        assert len(ex.sent("POST", "/order")) == posts
+
+
+def test_unreadable_200_that_did_not_place_the_stop_is_resent(tmp_path, clock):
+    """條件單沒掛上、只回了一頁 HTML：查無此單就馬上重送（重複的 id 幣安會擋），不能讓倉位多等。"""
+    tr, ex, sink = setup(tmp_path, clock)
+    ex.fault = once("POST", "/algoOrder", reply(200, HTML))
+    tr.try_open(signal())
+    assert protected(ex) and len(ex.stops()) == 1
+
+
+@pytest.mark.parametrize("body", ["", HTML])
+def test_unreadable_lookup_does_not_drop_or_double_an_entry(tmp_path, clock, body):
+    """查單、撤單回 200 但讀不出來：不能當成「沒有成交」而放掉結果不明的進場單，或把已成交的限價單再市價買一次。"""
+    tr, ex, sink = setup(tmp_path, clock)
+    ex.fault = lambda m, path, q: (Lost(reply(200, body)) if m == "POST" else reply(200, body)) if path.endswith("/order") else None
+    tr.try_open(signal())
+    manage(tr, clock, 5)
+    assert tr.store.entering and not any("沒有下成" in m for m in sink)
+    ex.fault = None
+    manage(tr, clock, 2)
+    assert not tr.store.entering and tr.store.positions and protected(ex)
+
+    tr, ex, sink = setup(tmp_path / "b", clock, maker=True)
+    tr.try_open(signal())
+    (pos,) = tr.store.positions.values()
+    pos["pending"]["deadline"] = 0
+    ex.fill(ex.orders[pos["pending"]["order"]], 0.3, 100.0)
+    ex.fault = lambda m, path, q: (Lost(reply(200, body)) if m == "DELETE" else reply(200, body)) \
+        if path.endswith("/order") and m != "POST" else None
+    manage(tr, clock, 3)
+    assert ex.live() == pytest.approx(0.3)
+    ex.fault = None
+    manage(tr, clock, 2)
+    assert ex.live() == pytest.approx(0.625) and protected(ex)
+
+
+# ====================================================================
+# 進場結果一直查不出來：提醒、占名額
+# ====================================================================
+def test_entry_that_stays_unknown_is_reported_after_10_minutes_then_hourly(tmp_path, clock):
+    tr, ex, sink = setup(tmp_path, clock)
+    ex.fault = lambda m, path, q: (Lost(requests.ReadTimeout("x")) if m == "POST" else requests.ReadTimeout("x")) \
+        if path.endswith("/order") else None
+    tr.try_open(signal())
+    said = lambda: [m for m in sink if "還查不出結果" in m]
+    sent = len(ex.sent("POST", ""))
+    t0 = tr.store.entering[next(iter(tr.store.entering))]["t"]
+    while clock.now < t0 + 480:
+        manage(tr, clock)
+    assert not said()
+    while clock.now < t0 + 780:
+        manage(tr, clock)
+    assert len(said()) == 1 and "XUSDT" in said()[0]
+    while clock.now < t0 + 600 + 2 * 3600 + 600:
+        manage(tr, clock)
+    assert len(said()) == 3 and len(ex.sent("POST", "")) == sent   # 只提醒，不送任何單
+    ex.fault = None
+    manage(tr, clock, 3)
+    assert not tr.store.entering and protected(ex)
+    clock.now += 7200
+    manage(tr, clock, 3)
+    assert len(said()) == 3
+
+
+def test_unknown_entry_counts_towards_the_position_cap(tmp_path, clock):
+    tr, ex, sink = setup(tmp_path, clock, symbols=("XUSDT", "YUSDT", "ZUSDT"), rules=RiskRules(max_open=2))
+    ex.fault = lambda m, path, q: (Lost(requests.ReadTimeout("x")) if m == "POST" else requests.ReadTimeout("x")) \
+        if path.endswith("/order") and "X" in q["symbol"] else None
+    tr.try_open(signal())
+    assert len(tr.store.entering) == 1
+    tr.try_open(signal(sym="YUSDT"))
+    assert ex.live("YUSDT") > 0                                   # 還有一個名額
+    tr.try_open(signal(sym="ZUSDT"))
+    assert ex.live("ZUSDT") == 0 and any("上限" in m for m in sink)

@@ -70,6 +70,10 @@ class OrderUnknown(RuntimeError):
     """下單請求送出去了，但不知道幣安有沒有執行（逾時、5xx），用 client id 也查不出結果。"""
 
 
+class UnreadableReply(OrderUnknown):
+    """下單回 HTTP 200 但內容讀不出來（空的、CDN 的 HTML、被截斷）：很可能已經執行，比逾時、5xx 更不能重送。"""
+
+
 class BinanceFutures:
     def __init__(self, base: str = MAINNET, key: str = "", secret: str = "", timeout: float = 15,
                  session: requests.Session | None = None, stream_session: requests.Session | None = None,
@@ -182,6 +186,9 @@ class BinanceFutures:
             try:
                 data = resp.json()
             except ValueError:
+                if resp.status_code < 400 and method in ("GET", "DELETE"):
+                    # 和沒有回應一樣處理：當成正常內容往下傳的話，查單會被看成「沒有成交」、撤單會被看成「已撤掉」
+                    raise requests.exceptions.InvalidJSONError(f"{path} 回 HTTP {resp.status_code} 但內容讀不出來")
                 data = {"msg": resp.text[:200]}
             if resp.status_code >= 400:
                 code = data.get("code") if isinstance(data, dict) else None
@@ -361,12 +368,18 @@ class BinanceFutures:
 
     def _place(self, path: str, params: dict, lookup, dup_ok: bool = False, resend: bool = True) -> dict:
         """送出下單，結果不明時先用 client id 查單：查到就當作已下單，查無此單才重送，最多送 3 次。
-        dup_ok：幣安回「client id 重複」時去查那張單，還掛著或已成交就當作已下單（前一次其實成功了）。"""
+        dup_ok：幣安回「client id 重複」時去查那張單，還掛著或已成交就當作已下單（前一次其實成功了）。
+        回 200 但內容讀不出來（沒有單號）：一樣先查單，但市價單、限價單查無此單也不重送（多半已經執行、只是還查不到）；
+        條件單照樣重送：重複的 id 會被幣安擋掉，而止損晚掛比較危險。"""
         err = None
         for i in range(3):
             if i == 0 or resend:  # resend=False：只送一次，之後只查單（共查 3 次，隔 1、2、4 秒）
                 try:
-                    return self._request("POST", path, params, signed=True, resend=False)
+                    r = self._request("POST", path, params, signed=True, resend=False)
+                    if isinstance(r, dict) and (r.get("orderId") or r.get("algoId")):
+                        return r
+                    err = UnreadableReply(f"{path} 回 HTTP 200 但內容讀不出來（執行狀態不明）")
+                    resend = resend and path.endswith("/algoOrder")
                 except OrderUnknown as e:
                     err = e
                 except BinanceError as e:
@@ -386,15 +399,15 @@ class BinanceFutures:
                 if q.code == NOT_FOUND and not resend:
                     if i < 2:
                         continue  # 可能只是剛送出還查不到：再等一下查，不重送
-                    raise OrderUnknown(f"{err}；查單回查無此單（也可能只是剛送出還查不到），不重送") from q
+                    raise type(err)(f"{err}；查單回查無此單（也可能只是剛送出還查不到），不重送") from q
                 if q.code == NOT_FOUND:  # 前一次沒有下成，重送安全
                     print(f"{path} 結果不明，查無此單，重送（{err}）", flush=True)
                     continue
-                raise OrderUnknown(f"{err}；查單也失敗：{q}") from q
+                raise type(err)(f"{err}；查單也失敗：{q}") from q
             except (requests.RequestException, OrderUnknown) as q:
-                raise OrderUnknown(f"{err}；查單也失敗：{q}") from q
+                raise type(err)(f"{err}；查單也失敗：{q}") from q
             if not isinstance(found, dict) or not (found.get("orderId") or found.get("algoId")):
-                raise OrderUnknown(f"{err}；查單回應看不懂：{str(found)[:200]}")
+                raise type(err)(f"{err}；查單回應看不懂：{str(found)[:200]}")
             print(f"{path} 結果不明，查單後確認已下單（{err}）", flush=True)
             return found
         raise err

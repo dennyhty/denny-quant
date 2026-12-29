@@ -2,6 +2,7 @@
 每個情況之後都檢查：交易所上的倉位都有記錄、有數量正確的止損；沒有多出來的單；沒有重複進場。"""
 import random
 import threading
+import time
 
 import pandas as pd
 import pytest
@@ -397,6 +398,72 @@ def test_expired_unfilled_order_older_than_three_days_does_not_block_the_slot(tm
     rounds(tr, 10)
     assert not ex.entries() and not ex.positions()
     assert not tr.store.positions
+
+
+def _lookup_says_gone(ex):
+    def gone(symbol, oid):
+        raise BinanceError(400, -2013, "Order does not exist.")
+    ex.order_by_id = gone
+
+
+def test_lost_limit_entry_is_kept_when_the_exchange_holds_more_than_recorded(tmp_path):
+    """查無此單，但交易所上有沒人認領的數量：可能其實成交了。留著、推播，不放掉也不送單。"""
+    from test_trader import engulf_signal
+    ex, tr, sink = start(tmp_path, sig=engulf_signal())
+    p = only(tr)
+    ex.fill_limit(p["pending"]["order"])
+    p["pending"]["deadline"] = 0
+    _lookup_says_gone(ex)
+    log = len(ex.log)
+    rounds(tr, 5)
+    assert only(tr)["pending"] and len(ex.log) == log
+    assert len([m for m in sink if "對不起來" in m]) == 1
+
+
+@pytest.mark.parametrize("why", ["too_young", "still_listed", "no_age_but_past_deadline"])
+def test_lost_limit_entry_is_kept_while_it_may_still_be_live(tmp_path, why):
+    """查無此單但還不夠久，或掛單清單裡還有它：不是「3 天前已取消」，照舊當錯誤、每輪再查。"""
+    from test_trader import engulf_signal
+    if why == "no_age_but_past_deadline":      # 一般限價進場只等幾分鐘：過了期限不代表建立超過 3 天
+        ex, tr, sink = start(tmp_path)
+    else:
+        ex, tr, sink = start(tmp_path, sig=engulf_signal())
+    p = only(tr)
+    if why == "too_young":
+        p["pending"]["deadline"] = time.time() + 3600
+    else:
+        p["pending"]["deadline"] = 0
+    if why != "still_listed":
+        ex.orders[p["pending"]["order"]]["status"] = "CANCELED"
+    _lookup_says_gone(ex)
+    rounds(tr, 5)
+    assert only(tr)["pending"] and not ex.positions()
+
+
+@pytest.mark.parametrize("live, kept", [(0.4, False), (0.5, True), (0.3, True)])
+def test_lost_limit_entry_with_a_sibling_on_the_same_side(tmp_path, live, kept):
+    """同幣同向還有別張單（記錄 0.4）：交易所數量剛好對得上才放掉；多了或少了都留著。"""
+    from test_trader import engulf_signal
+    ex, tr, sink = start(tmp_path, sig=engulf_signal())
+    p = only(tr)
+    ex.orders[p["pending"]["order"]]["status"] = "CANCELED"
+    p["pending"]["deadline"] = 0
+    _lookup_says_gone(ex)
+    ex.pos[(p["symbol"], p["side"])] = live
+    broker, said = tr.broker, []
+    try:
+        broker.manage(p, NOW, said.append, [{"symbol": p["symbol"], "side": p["side"], "remaining": 0.4}])
+    except RuntimeError as e:
+        assert "對不起來" in str(e)
+    assert bool(p.get("drop")) is not kept
+
+
+def test_ban_without_a_partial_fill_does_not_claim_a_missing_stop(tmp_path):
+    ex, tr, sink = start(tmp_path)
+    tr.step_manage(NOW)
+    ex.banned = True
+    tr.step_manage(NOW)
+    assert not any("沒有止損" in m for m in sink)
 
 
 # ---------- 只掛單被拒、過期、馬上成交 ----------

@@ -52,7 +52,7 @@ from ..signals import delist_short, get, new_listing, upbit_listing
 from ..signals.strategy import LONG, Signal
 from ..signals.tracker import breakeven, track
 from ..universe import TOP100, binance_perp_for, monthly_top
-from .binance import DEAD, NOT_FOUND, POST_ONLY_REJECT, BinanceError, BinanceFutures, OrderUnknown
+from .binance import DEAD, NOT_FOUND, POST_ONLY_REJECT, BinanceError, BinanceFutures, OrderUnknown, UnreadableReply
 from .risk import RiskRules, can_open, risk_multiplier
 from .sizing import Filters, fmt, parse_filters, plan_size, split
 
@@ -74,6 +74,9 @@ BACKUPS_KEEP = 7      # 狀態檔每天備份一份，留幾份
 DEBOUNCE = 1.0        # 推播叫醒後等一下再跑：一批事件只跑一輪，幣安那邊也已經查得到
 STREAM_GAP = 3.0      # 推播觸發的兩輪之間至少隔幾秒（事件很多時不要一直打 API）
 ENTRY_LOOKUP_GRACE = 30.0  # 進場單送出後這幾秒內查無此單還不能當成「沒有下成」（幣安可能還沒建好）
+ENTERING_ALERT_AFTER = 600.0  # 進場單送出後這麼久還查不出結果：推播提醒，之後每 ENTERING_ALERT_EVERY 秒再提醒
+ENTERING_ALERT_EVERY = 3600.0
+LOST_ORDER_AGE = 3 * 86_400.0  # 已取消或過期、沒有成交、建立超過 3 天的單，幣安查不到（-2013）
 PARTIAL_GRACE = 60.0  # 限價進場部分成交後最多再等幾秒（這段時間倉位還沒有止損）
 URGENT_RETRY = (5.0, 10.0, 20.0, 40.0)  # 有倉位沒止損、或該平的沒平掉：幾秒後再試（之後每 60 秒），不等一般輪詢
 SHARED_TP_TRIES = 3    # 補掛止盈被同幣同向另一張單的平倉單擋住（-2022）：最多連續快速重試幾次，之後推播、每小時再試
@@ -918,6 +921,20 @@ class Trader:
                     print(time.strftime("%Y-%m-%d %H:%M:%S"), f"{head}：上次的進場單沒有送到交易所", flush=True)
         return adopted
 
+    def _nag_entering(self) -> None:
+        """進場單的結果一直查不出來：送出 10 分鐘後推播，之後每小時一次，直到查清楚。只提醒，不送任何單。"""
+        now = time.time()
+        for pid, rec in self.store.entering.items():
+            age = now - float(rec.get("t") or 0)
+            if age < ENTERING_ALERT_AFTER or now - float(rec.get("nag_at") or 0) < ENTERING_ALERT_EVERY:
+                continue
+            rec["nag_at"] = now
+            self._checkpoint()  # 重啟後不馬上再推一次
+            sig = signal_from(rec["signal"])
+            self.notify(f"{_pair(sig.symbol)} {_slot(sig.strategy, sig.interval)} {_side_text(sig.side)}：進場單送出 "
+                        f"{age / 60:.0f} 分鐘了還查不出結果（注意）。交易所上可能有 {sig.symbol} {sig.side} 的倉位或掛單卻沒有止損，"
+                        f"請到幣安檢查（client id {rec['tag']}l / {rec['tag']}e）；程式會繼續查", link=pid)
+
     def step_entries(self, now: pd.Timestamp) -> None:
         if self._resolve_entering():  # 剛接手的單可能沒有止損：先管理（補止損），不等整輪掃描
             self.step_manage(now)
@@ -992,7 +1009,8 @@ class Trader:
         if not reason and self.paused():
             reason = f"已暫停開新倉（pause 或 pause-{self.cfg.mode} 檔存在）"
             kind = "paused"
-        if not reason and not can_open(len(self.store.positions), self.cfg.rules):
+        # 進場中（結果還沒確定）的也占名額：可能已經成交
+        if not reason and not can_open(len(self.store.positions) + len(self.store.entering), self.cfg.rules):
             reason = f"同時持倉已達上限 {self.cfg.rules.max_open} 張"
             kind = "cap"
         if reason:
@@ -1115,6 +1133,16 @@ class Trader:
                 # 被同幣同向另一張單多平、數量剛扣掉：止損還是舊的（太大），打到會再平到別張單
                 or pos.get("stop_qty", 0.0) > pos["remaining"] + pos["step"] / 2)
 
+    @staticmethod
+    def _naked(pos: dict) -> bool:
+        """交易所上有倉位、但程式沒有掛著的止損（限價進場：已經看到部分成交）。"""
+        p = pos.get("pending")
+        if p:
+            if p.get("canceled"):
+                return float(p["canceled"].get("executedQty") or 0) > 0
+            return bool(p.get("partial_at"))
+        return "remaining" in pos and pos.get("stop_id") is None and pos["remaining"] > pos["step"] / 2
+
     def step_manage(self, now: pd.Timestamp) -> None:
         try:
             self._manage_all(now)
@@ -1129,6 +1157,7 @@ class Trader:
                 self._resolve_entering()
             except Exception as e:  # 不能擋住持倉管理
                 print("查進場單結果失敗:", _clean_err(e), flush=True)
+            self._nag_entering()
         if not self.store.positions:
             ban = self._ban_text(t)  # 沒持倉也要看：被封時開不了新倉，過了十分鐘要讓人知道
             if ban:
@@ -1157,12 +1186,14 @@ class Trader:
             except Exception as e:
                 if isinstance(e, BinanceError) and e.status == 418:  # 被封：其餘持倉也一樣會失敗，這輪就到這裡
                     print(f"持倉管理暫停：{e}", flush=True)
-                    if not pos.get("pending") and "remaining" in pos and pos.get("stop_id") is None \
-                            and pos["remaining"] > pos["step"] / 2:
-                        msg = f"{_pair(pos['symbol'])} {_pslot(pos)} 目前沒有止損，又被幣安暫時封鎖，解封後才能處理，請留意"
-                        if pos.get("last_error") != msg:
-                            pos["last_error"] = msg
-                            self.notify(msg, link=pid)
+                    for q, p in self.store.positions.items():  # 排在後面的這輪輪不到，沒有止損的也要一起說
+                        if not self._naked(p):
+                            continue
+                        part = "限價進場已成交一部分，這部分" if p.get("pending") else ""
+                        msg = f"{_pair(p['symbol'])} {_pslot(p)} {part}目前沒有止損，又被幣安暫時封鎖，解封後才能處理，請留意"
+                        if p.get("last_error") != msg:
+                            p["last_error"] = msg
+                            self.notify(msg, link=q)
                     save()
                     self._manage_out.fail(self._ban_text(t, e), t)
                     return
@@ -2264,6 +2295,23 @@ class LiveBroker:
         self._arm(pos, sig, f, qty, entry, [i for _, _, i in parts])
         pos.pop("pending", None)
 
+    def _entry_vanished(self, pos: dict) -> bool:
+        """限價進場單查無此單（-2013）時，能不能當作「已取消、沒有成交」放掉。
+        幣安只有「已取消或過期、沒有成交、建立超過 3 天」的單查不到，所以要同時符合：夠久了（日線吞沒：等待的 3 天已到期）、
+        掛單清單裡也沒有它、交易所上這個方向的倉位和其他單的記錄剛好對得上。還不夠久回 False；對不上就丟例外，留著、推播。"""
+        p, now_t = pos["pending"], time.time()
+        old = now_t - pos["opened"] / 1000 >= LOST_ORDER_AGE or (p.get("resting") and now_t >= p["deadline"])
+        if not old or self._siblings is None:
+            return False
+        if any(o.get("orderId") == p["order"] for o in self.client.open_orders(pos["symbol"])):
+            return False
+        live = self.client.positions().get((pos["symbol"], pos["side"]), 0.0)
+        known = sum(float(s.get("remaining") or 0) for s in self._siblings)
+        if abs(live - known) > pos["step"] / 2:
+            raise RuntimeError(f"限價進場單查無此單，交易所上這個方向有 {live:g}、其他單的記錄合計 {known:g}，對不起來："
+                               f"可能其實成交了而沒有止損，請到幣安檢查；這張先留著，不自動處理")
+        return True
+
     def manage_pending(self, pos: dict, notify) -> None:
         """限價進場還沒結束：成交了就掛止損止盈；逾時就取消，剩下的市價補上。
         沒成交任何數量、市價又下不了（例如剩下的不到最小名目金額）就放棄這張單（pos["drop"]）。"""
@@ -2274,7 +2322,14 @@ class LiveBroker:
         if p.get("canceled"):  # 上一輪已經取消、市價補單沒完成：用取消時的結果接著做
             o = p["canceled"]
         else:
-            o = self.client.order_by_id(pos["symbol"], p["order"])
+            try:
+                o = self.client.order_by_id(pos["symbol"], p["order"])
+            except BinanceError as e:
+                if e.code != NOT_FOUND or not self._entry_vanished(pos):
+                    raise
+                pos["drop"] = True
+                notify(f"{name}：限價單 {p['price']:.6g} 沒有成交（已取消或過期，交易所已查不到），這張不做")
+                return
             st = str(o.get("status") or "").upper()
             now_t = time.time()
             if st == "PARTIALLY_FILLED":
@@ -2301,11 +2356,22 @@ class LiveBroker:
             buy = "BUY" if sig.direction > 0 else "SELL"
             # 上一輪可能送過、結果不明：先查單，不重複下單。查詢失敗要往外丟（下一輪再查），不能當成「市價下不了」而放棄
             chase = self._lookup(self.client.order, pos["symbol"], f"{pos['tag']}e")
+            unread = p.get("chase_unread")  # 送出後回 200 但讀不出來的時間：很可能成交了只是還查不到，不再送第二次
+            if chase is None and unread:
+                if time.time() - unread < ENTRY_LOOKUP_GRACE:
+                    raise EntryUnknown(f"進場的市價補單回應讀不出來，還查不到結果。"
+                                       f"{self._unknown_text(pos['symbol'], pos['side'], pos['tag'] + 'e')}")
+                if done <= 0:
+                    pos["drop"] = True
+                    notify(f"{name}：限價單 {p['price']:.6g} 沒有成交，改市價的單也查無此單，這張不做")
+                    return
             try:
-                if chase is None:
+                if chase is None and not unread:
                     chase = self._entry_market(pos["symbol"], buy, pos["side"],
                                                fmt(rest_steps * pos["step"], pos["step"]), f"{pos['tag']}e")
             except OrderUnknown as e:
+                if isinstance(e, UnreadableReply):
+                    p["chase_unread"] = time.time()
                 raise EntryUnknown(f"{e}。{self._unknown_text(pos['symbol'], pos['side'], pos['tag'] + 'e')}") from e
             except BinanceError as e:
                 if done <= 0:
@@ -2339,7 +2405,8 @@ class LiveBroker:
             notify(f"{name}：進場成交後{pos.pop('entry_fail')}")
             return
         how = ("全部掛單成交" if rest_steps <= 0 else f"掛單成交 {done:g}，其餘取消") if p.get("resting") else \
-            ("全部掛單成交" if chase is None else f"掛單成交 {done:g}，其餘市價")
+            ("全部掛單成交" if rest_steps <= 0 else f"掛單成交 {done:g}，其餘沒有補上" if chase is None
+             else f"掛單成交 {done:g}，其餘市價")
         notify(f"{name}：進場 {pos['qty']} @ {pos['entry']:.6g}（{how}），止損 {pos['stop']:.6g}，"
                f"TP {' / '.join(f'{t:.6g}' for t in pos['tps'])}")
 
