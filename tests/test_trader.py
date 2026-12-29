@@ -2614,3 +2614,23 @@ def test_feed_shows_paused_for_mode_specific_pause_file(tmp_path):
     assert trader_feed.build(tmp_path)["books"]["live"]["paused"] is False   # 別的模式的暫停檔不算
     (tmp_path / "pause-live").touch()
     assert trader_feed.build(tmp_path)["books"]["live"]["paused"] is True
+
+
+def test_failed_market_funding_lookup_cache_counts_from_when_the_lookup_ended(tmp_path, monkeypatch):
+    """逾時的查詢本身要幾十秒：60 秒要從查完算起，不然下一張空單又重查一次（壓力測試串找到的）。"""
+    clock = {"t": 1_000_000.0}
+    monkeypatch.setattr(botmod.time, "time", lambda: clock["t"])
+    calls = []
+
+    def slow_boom():
+        calls.append(1)
+        clock["t"] += 48          # 逾時重試花掉 48 秒
+        raise RuntimeError("timeout")
+    tr, _ = _breadth_trader(tmp_path, {})
+    tr.data.funding_rates = slow_boom
+    assert tr.market_neg_funding() == (None, 0)
+    clock["t"] += 48              # 這張空單自己的費率查詢又卡 48 秒
+    assert tr.market_neg_funding() == (None, 0) and len(calls) == 1
+    clock["t"] += 61              # 過了 60 秒才再查
+    tr.market_neg_funding()
+    assert len(calls) == 2
