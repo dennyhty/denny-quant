@@ -23,9 +23,9 @@
         {"date": "2026-10-19", "title": "2026 年 3~5 月大回撤", "file": "signals/report_drawdown_2026_20261019.md", "status": "pending",
          "summary": "−175R（−35.7%）主要是空單；同時最多 15 張 + 回撤 20R 後風險減半，回撤 −15%、單利 +26%/年（選在看過這段之後，要打折看）。"},
         {"date": "2026-10-18", "title": "逐年報酬", "file": "signals/report_yearly_returns_20261018.md", "status": "info",
-         "summary": "2017-09 起；舊規則（同幣只做一張）9130 筆、每筆 +0.147R、單利 +37%/年。現在 2H、4H 都做：10722 筆、+0.160R、單利 +47%/年、回撤 −40%。2026 年最弱。"},
+         "summary": "2017-09 起；舊規則（同幣只做一張）9130 筆、每筆 +0.147R、單利 +37%/年。2H、4H 都做：10722 筆、+0.160R、單利 +47%/年、回撤 −40%。2026 年最弱。這是 2026-10 的數字，之後加了資金費率過濾，最新的看「績效」分頁。"},
         {"date": "2026-10-18", "title": "槓桿、資金、逐倉或全倉", "file": "signals/report_leverage_sizing_20261018.md", "status": "live",
-         "summary": "槓桿不改風險；逐倉約 5 倍、每筆 0.25%。0.5% 風險回撤 −59%、1% 回撤 −83%。"}
+         "summary": "槓桿不改風險；逐倉約 5 倍。當時每筆 0.25%，2026-11-20 起實盤改 0.3%。0.5% 風險回撤 −59%、1% 回撤 −83%。"}
       ]
     },
     {
@@ -40,7 +40,7 @@
         {"date": "2026-10-18", "title": "牛熊濾網", "file": "signals/report_regime_filter_20261018.md", "status": "rejected",
          "summary": "EMA200、200 週均線分牛熊都讓績效變差；牛市裡的空單反而最賺。"},
         {"date": "2026-10-15", "title": "出場統一、同幣只做一張", "file": "signals/report_vegas_trend_exit_unify_20261015.md", "status": "live",
-         "summary": "4H 改用 1/3/5R 出場；同幣同向 2H/4H 只做一張，回撤小約 4 個百分點。"},
+         "summary": "4H 改用 1/3/5R 出場（仍在用）。當時同幣同向 2H/4H 只做一張；2026-10-20 起改回 2H、4H 可以同時持有。"},
         {"date": "2026-10-15", "title": "止損單共同特徵", "file": "signals/report_vegas_trend_stoploss_profile_20261015.md", "status": "keep",
          "summary": "近期止損單偏大 K、爆量，但這群歷史上最賺；沒有特徵能預測止損。"},
         {"date": "2026-10-13", "title": "進場條件與選幣", "file": "signals/report_vegas_trend_entry_20261013.md", "status": "live",
