@@ -120,7 +120,7 @@ def evaluate_all() -> None:
             log_experiment(family="engulf_1d_opt", hypothesis=f"validation_gate {c}", params={"config": c, "n_trials": n_trials},
                            data_source="binance um 1h->1D, PIT top100", period="2020-2026", trades=len(g),
                            exp_r=round(res["info"]["mean_r"], 4), t_stat=round(ch["cluster_t"]["value"], 3),
-                           verdict="pass" if res["passed"] else "fail", report=REPORT,
+                           verdict=res["ledger_verdict"], report=REPORT,
                            notes=f"{res['verdict']}; configs=0")
     gate = pd.DataFrame(gate_rows)
     gate.to_csv(OUT / f"engulf_opt_gate_{TAG}.csv", index=False)
@@ -179,7 +179,7 @@ def evaluate_universe() -> None:
         ch = res["checks"]
         log_experiment(family="engulf_1d_opt", hypothesis=f"validation_gate {c}", params={"config": c, "n_trials": n_trials},
                        data_source="binance um all perps", period="2020-2026", trades=len(g), exp_r=round(res["info"]["mean_r"], 4),
-                       t_stat=round(ch["cluster_t"]["value"], 3), verdict="pass" if res["passed"] else "fail", report=REPORT,
+                       t_stat=round(ch["cluster_t"]["value"], 3), verdict=res["ledger_verdict"], report=REPORT,
                        notes=f"{res['verdict']}; configs=0")
         y = g["time"].dt.year
         for lab, m in (("all", np.ones(len(g), bool)), ("2020-23", y < 2024), ("2024+", y >= 2024),

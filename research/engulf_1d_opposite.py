@@ -237,7 +237,7 @@ def evaluate_all(led: pd.DataFrame) -> None:
                                params={"config": c, "n_trials": n_trials},
                                data_source="binance um 1h->1D, PIT top100", period="2020-2026", trades=len(g),
                                exp_r=round(row["mean_r"], 4), t_stat=round(row["t_strict"], 3),
-                               verdict="pass" if res["passed"] else "fail", report=REPORT, notes=f"{res['verdict']}; configs=0")
+                               verdict=res["ledger_verdict"], report=REPORT, notes=f"{res['verdict']}; configs=0")
         rows.append(row)
         for yr, gg in g.groupby(y):
             yrows.append({"config": c, "year": int(yr), "trades": len(gg), "mean_r": gg["r_net"].mean(), "sum_r": gg["r_net"].sum()})

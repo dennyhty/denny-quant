@@ -346,7 +346,7 @@ def main() -> None:
                            params={"config": g["config"], "n_trials": n_trials}, data_source=DATA_SOURCE, period="2020-2026",
                            trades=res["info"]["trades"], exp_r=round(res["info"]["mean_r"], 4),
                            t_stat=round(res["checks"]["cluster_t"]["value"], 3),
-                           verdict="pass" if res["passed"] and not res["incomplete"] else "fail", report=REPORT,
+                           verdict=res["ledger_verdict"], report=REPORT,
                            notes=f"{res['verdict']}; corr_daily={g['corr_vegas_daily']:.3f}; configs=0")
         _log("已寫入帳本")
     _log(f"完成，總耗時 {(time.time() - T0) / 60:.1f} 分鐘")

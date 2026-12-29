@@ -466,7 +466,7 @@ def main() -> None:
                                params={**f["configs"][head], "n_trials": n_trials}, data_source=DATA_SOURCE,
                                period="2020-2026", trades=g["info"]["trades"], exp_r=_r(g["info"]["mean_r"]),
                                t_stat=_r(g["checks"]["cluster_t"]["value"], 3), sharpe=_r(g["info"].get("sharpe_annual"), 3),
-                               verdict="fail" if not g["passed"] else ("info" if g["incomplete"] else "pass"),
+                               verdict="fail" if g["failed"] else ("info" if g["incomplete"] else "pass"),
                                report=REPORT, notes=f"{g['verdict']}; corr_daily={cmp_['corr_daily']:.3f}; configs=0")
         _log(f"[{k}] {None if g is None else g['verdict']}；日相關 {cmp_['corr_daily']:+.3f}")
 
