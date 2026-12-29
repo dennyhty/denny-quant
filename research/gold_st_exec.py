@@ -26,14 +26,14 @@ def one_day(path: str, strict: bool = True) -> pd.DataFrame:
     ask = pd.Series(np.where(~bm, p, np.nan)).ffill().to_numpy()  # 最近一筆主動買的價 = 賣一
     rows = []
     for t0 in range(int(t[0]) + 600_000, int(t[-1]) - 600_000, 300_000):
-        i0 = np.searchsorted(t, t0)
+        i0 = max(np.searchsorted(t, t0, side="right") - 1, 0)    # 下單當時已知的最後一筆
         if not (bid[i0] == bid[i0] and ask[i0] == ask[i0]):
             continue
         mid = (bid[i0] + ask[i0]) / 2
         for s in (1, -1):  # 1 買、-1 賣
             fill, taker, tt = np.nan, False, t0
             while tt < t0 + GIVE_UP_MS:
-                a = np.searchsorted(t, tt)
+                a = max(np.searchsorted(t, tt, side="right") - 1, 0)
                 px = bid[a] if s > 0 else ask[a]
                 lo, hi = np.searchsorted(t, tt + LATENCY_MS), np.searchsorted(t, tt + REPEG_MS)
                 seg_p, seg_bm = p[lo:hi], bm[lo:hi]
