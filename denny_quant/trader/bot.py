@@ -759,7 +759,8 @@ class Trader:
                 self._breadth = (now, share, len(vals))
             except Exception as e:  # 查不到不擋單；失敗也記 60 秒，同一輪好幾張空單不會各自再翻好幾頁（端點有次數限制）
                 print(time.strftime("%Y-%m-%d %H:%M:%S"), f"全市場資金費率查詢失敗，照做（{e}）", flush=True)
-                self._breadth = (now - 240, None, 0)
+                # 用查完的時間記：逾時一次就要幾十秒，用查詢前的時間記的話 60 秒一下就過了（壓力測試找到的）
+                self._breadth = (time.time() - 240, None, 0)
         return self._breadth[1], self._breadth[2]
 
     def _mark_skip(self, sig: Signal, kind: str, text: str) -> None:
