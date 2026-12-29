@@ -1,4 +1,4 @@
-# 黃金短線策略（XAUUSDT 永續，Fable 版）：成本變便宜了，但 12 組規則都沒過（2026-12-29，只做研究）
+# 黃金短線策略（XAUUSDT 永續）：成本變便宜了，但 12 組規則都沒過（2026-12-29，只做研究）
 
 規格（跑數字前提交，b63fea4）：`prereg_gold_shortterm_20261229.md`。程式：`research/gold_st.py`、`gold_st_exec.py`、`gold_st_data.py`。
 
