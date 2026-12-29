@@ -359,29 +359,34 @@ class BinanceFutures:
             if e.code != -4046:  # -4046：本來就是逐倉
                 raise
 
-    def _place(self, path: str, params: dict, lookup, dup_ok: bool = False) -> dict:
+    def _place(self, path: str, params: dict, lookup, dup_ok: bool = False, resend: bool = True) -> dict:
         """送出下單，結果不明時先用 client id 查單：查到就當作已下單，查無此單才重送，最多送 3 次。
         dup_ok：幣安回「client id 重複」時去查那張單，還掛著或已成交就當作已下單（前一次其實成功了）。"""
         err = None
         for i in range(3):
-            try:
-                return self._request("POST", path, params, signed=True, resend=False)
-            except OrderUnknown as e:
-                err = e
-            except BinanceError as e:
-                if not (dup_ok and e.code == DUPLICATE):
-                    raise
+            if i == 0 or resend:  # resend=False：只送一次，之後只查單（共查 3 次，隔 1、2、4 秒）
                 try:
-                    found = lookup()
-                except Exception as q:  # id 重複 = 那張單存在：查不到只是結果不明，不能當成被拒
-                    raise OrderUnknown(f"{e}；查單也失敗：{q}") from q
-                if str(found.get("algoStatus") or found.get("status") or "").upper() in DEAD:
-                    raise
-                return found
+                    return self._request("POST", path, params, signed=True, resend=False)
+                except OrderUnknown as e:
+                    err = e
+                except BinanceError as e:
+                    if not (dup_ok and e.code == DUPLICATE):
+                        raise
+                    try:
+                        found = lookup()
+                    except Exception as q:  # id 重複 = 那張單存在：查不到只是結果不明，不能當成被拒
+                        raise OrderUnknown(f"{e}；查單也失敗：{q}") from q
+                    if str(found.get("algoStatus") or found.get("status") or "").upper() in DEAD:
+                        raise
+                    return found
             time.sleep(2 ** i)  # 剛送出的單可能要一下子才查得到，馬上查容易誤判成「查無此單」
             try:
                 found = lookup()
             except BinanceError as q:
+                if q.code == NOT_FOUND and not resend:
+                    if i < 2:
+                        continue  # 可能只是剛送出還查不到：再等一下查，不重送
+                    raise OrderUnknown(f"{err}；查單回查無此單（也可能只是剛送出還查不到），不重送") from q
                 if q.code == NOT_FOUND:  # 前一次沒有下成，重送安全
                     print(f"{path} 結果不明，查無此單，重送（{err}）", flush=True)
                     continue
@@ -399,8 +404,13 @@ class BinanceFutures:
         return self._request("GET", "/fapi/v1/order", {"symbol": symbol, "origClientOrderId": clean_id(client_id)},
                              signed=True)
 
+    def entry_market_order(self, symbol: str, side: str, position_side: str, quantity: str, client_id: str) -> dict:
+        """進場用的市價單：結果不明、查單又回查無此單時不重送，丟 OrderUnknown，由交易程式之後用 client id 追查。
+        剛送出的單可能只是還查不到；成交過的 client id 幣安允許再用（文件：只需在掛著的單之間不重複），重送就會買兩次。"""
+        return self.market_order(symbol, side, position_side, quantity, client_id, resend=False)
+
     def market_order(self, symbol: str, side: str, position_side: str, quantity: str, client_id: str,
-                     check_first: bool = False) -> dict:
+                     check_first: bool = False, resend: bool = True) -> dict:
         """市價單。side 是 BUY/SELL，position_side 是 LONG/SHORT（雙向持倉）。回傳含 avgPrice、executedQty、orderId。
         幣安只要求 client id 在「掛著的單」之間不重複，已成交的市價單 id 可以再用，所以不能靠重複 id 擋掉重送：
         結果不明時一律先查單。check_first：上一次送這個 id 結果不明（例如程式在中間出錯），送之前先查。"""
@@ -419,7 +429,7 @@ class BinanceFutures:
                     raise
         return self._place("/fapi/v1/order", {
             "symbol": symbol, "side": side, "positionSide": position_side, "type": "MARKET",
-            "quantity": quantity, "newClientOrderId": cid, "newOrderRespType": "RESULT"}, lookup)
+            "quantity": quantity, "newClientOrderId": cid, "newOrderRespType": "RESULT"}, lookup, resend=resend)
 
     def order_by_id(self, symbol: str, order_id) -> dict:
         """用訂單 id 查一般訂單（含已成交、已取消的）：status、executedQty、avgPrice。"""
