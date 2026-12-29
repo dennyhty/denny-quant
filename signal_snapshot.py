@@ -43,6 +43,13 @@ def live_groups(groups: dict, strategies: dict) -> dict:
     return {k: v for k, v in groups.items() if k.split("|")[0] in strategies and k.split("|")[1] == "crypto"}
 
 
+def live_rows(ledger: list[dict], strategies) -> list[dict]:
+    """跟單紀錄只留實盤策略 × 加密貨幣的單。舊的觀察組、美股、商品紀錄（2026-12-29 Denny 同意清掉）
+    存檔在 docs/archive/site_ledger_observation_groups_20261229.json，不再部署、也不再每輪重新追蹤。"""
+    keep = set(strategies)
+    return [e for e in ledger if e.get("strategy") in keep and e.get("market") == "crypto"]
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="產生訊號網頁的靜態資料")
     p.add_argument("--out", default="site")
@@ -87,6 +94,7 @@ def main() -> int:
               file=sys.stderr)
     symbols = universe(coins=top["coins"])
     engine = Engine([signals.get(n) for n in args.strategies], symbols, args.intervals, args.keep_days, state_dir=data)
+    previous = live_rows(previous, args.strategies)
     engine.previous = {s["id"]: s for s in prev_state.get("signals", []) if "id" in s}
     engine.blocked = dict(prev_state.get("blocked") or {})
     engine.scanned = dict(prev_state.get("scanned") or {})

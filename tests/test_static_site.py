@@ -74,3 +74,23 @@ def test_live_groups_keeps_only_live_crypto():
               "vegas_trend|stock|2H": {"all": {}}, "oi_build|commodity|4H": {"all": {}}}
     out = signal_snapshot.live_groups(groups, {"vegas_trend": {}, "engulf_1d": {}})
     assert set(out) == {"vegas_trend|crypto|4H", "engulf_1d|crypto|1D"}
+
+
+def test_live_rows_drops_only_observation_rows_and_keeps_live_numbers():
+    """清掉觀察組 / 美股 / 商品的跟單紀錄後，實盤策略那幾組的統計一筆都不能變。"""
+    import signal_snapshot
+    from denny_quant.signals import ledger as ledger_mod
+
+    def row(i, strategy, market, r):
+        return {"id": f"{i}", "strategy": strategy, "market": market, "interval": "4H", "time": i,
+                "status": "CLOSED" if r is not None else "OPEN", "r": r}
+
+    book = [row(1, "vegas_trend", "crypto", 1.0), row(2, "vegas_trend", "crypto", -1.0), row(3, "vegas_trend", "crypto", None),
+            row(4, "engulf_1d", "crypto", 0.5), row(5, "smc_sweep", "crypto", 2.0), row(6, "vegas_trend", "stock", 3.0),
+            row(7, "oi_build", "commodity", None)]
+    kept = signal_snapshot.live_rows(book, ["vegas_trend", "engulf_1d"])
+    assert [e["id"] for e in kept] == ["1", "2", "3", "4"]
+    before, after = ledger_mod.summary(book)["groups"], ledger_mod.summary(kept)["groups"]
+    assert set(after) == {"vegas_trend|crypto|4H", "engulf_1d|crypto|4H"}
+    assert all(after[k] == before[k] for k in after)
+    assert signal_snapshot.live_rows([], ["vegas_trend"]) == []
