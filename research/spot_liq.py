@@ -467,7 +467,7 @@ def report(log: bool = False) -> None:
         rows.append({"cfg": cfg, "n": len(t), "win": st["win_rate"], "gross": t["r"].mean(), "net": st["exp_r"], "is": a["r_net"].mean(), "oos": b["r_net"].mean(),
                      "t_strict": min(ts.values()), "long": st["long_r"], "short": st["short_r"], "sharpe": st["sharpe"], "rnd": r["r_net"].mean(),
                      "z_rnd": res["checks"]["beats_random"]["value"], "corr": res["checks"]["baseline_corr"]["value"], "risk_pct": t["risk_pct"].median(),
-                     "verdict": "pass" if res["passed"] else "fail", "fails": ",".join(res["failed"])})
+                     "verdict": res["ledger_verdict"], "fails": ",".join(res["failed"] + res["skipped"])})
         yr[cfg] = t.groupby(t["time"].dt.year)["r_net"].mean()
     s = pd.DataFrame(rows)
     s.to_csv(OUT / "sl_b_summary.csv", index=False)

@@ -102,14 +102,15 @@ def test_duplicated_trades_in_one_event_do_not_help():
 
 
 def test_zero_edge_false_pass_rate_is_near_limit():
-    """偏斜的事件（多數小賺、少數大賠）真實平均 0：20～50 群的混過率不可高過 2.5%。"""
+    """偏斜的事件（多數小賺、少數大賠）真實平均 0：20～50 群的實際混過率要壓在 2.5% 以下（名目 1.25%）。"""
     rng = np.random.default_rng(7)
     hit = 0
-    for k in range(300):
+    for k in range(1000):
         ev = _events(30, 0.0, k)
         ev["r_net"] = np.repeat(rng.choice([0.5, -1.0], 30, p=[2 / 3, 1 / 3]), 2)
         hit += family_p(ev, 1, GateConfig(n_trials=1), boot=2000)["passed"]
-    assert hit / 300 <= 0.025 + 0.018      # 加 2 個標準誤
+    print(hit)
+    assert hit / 1000 <= 0.025
 
 
 def test_bootstrap_resolution_scales_with_family_size():
@@ -237,3 +238,58 @@ def test_cli_incomplete_is_logged_as_info(tmp_path):
     make_trades(mean=0.3, seed=28).to_csv(q, index=False)
     res = run_cli(["--trades", str(q), "--name", "edge", "--pool", "none", "--log", "--ledger", str(led)])
     assert not res["passed"] and read_ledger(led)[0]["verdict"] == "info"
+
+
+# ---------------------------------------------------------------- 壞資料不可以默默過關
+
+@pytest.mark.parametrize("col", ["r_net", "time", "exit_t"])
+@pytest.mark.parametrize("which", ["trades", "random_baseline", "neighbors", "baseline"])
+def test_blank_values_raise_instead_of_being_dropped(col, which):
+    kw = _complete()
+    df = (kw[which][0] if isinstance(kw[which], list) else kw[which]).copy()
+    df.loc[df.index[:5], col] = pd.NaT if col != "r_net" else np.nan
+    kw[which] = [df] if isinstance(kw[which], list) else df
+    with pytest.raises(ValueError, match="空值"):
+        evaluate(**kw)
+
+
+def test_correlation_uses_only_the_overlap():
+    tr = make_trades(mean=0.2, seed=41, start="2024-01-01")
+    longer = pd.concat([make_trades(n=4000, mean=0.2, seed=42, start="2010-01-01", end="2023-12-31"), tr], ignore_index=True)
+    c = evaluate(tr, baseline=longer, cfg=CFG)["checks"]["baseline_corr"]
+    assert c["status"] == "fail" and c["value"] > 0.95
+    old = make_trades(mean=0.2, seed=43, start="2010-01-01", end="2014-12-31")
+    res = evaluate(tr, baseline=old, cfg=CFG)
+    assert "baseline_corr" in res["skipped"] and not res["passed"]
+
+
+def test_double_slippage_better_than_base_is_rejected():
+    kw = _complete()
+    kw["trades"] = kw["trades"].assign(r_slip2=kw["trades"]["r_net"] + 1)
+    assert "double_slippage" in evaluate(**kw)["failed"]
+
+
+@pytest.mark.parametrize("m", [0, -1, 1.9, True])
+def test_bad_family_count_raises(m):
+    with pytest.raises(ValueError):
+        evaluate(make_trades(), cfg=GateConfig(n_trials=1, family_trials=m))
+
+
+def test_cli_rejects_unknown_pool(tmp_path):
+    f = tmp_path / "t.csv"
+    make_trades(n=200).to_csv(f, index=False)
+    with pytest.raises(ValueError, match="in_pitt"):
+        run_cli(["--trades", str(f), "--name", "x", "--pool", "in_pitt", "--ledger", str(tmp_path / "l.csv")])
+
+
+def test_cli_applies_pool_to_controls_and_warns_on_undercounted_family(tmp_path, capsys):
+    tr = make_trades(mean=0.2, seed=44).assign(in_pit=True, interval="2H")
+    ctl = pd.concat([make_trades(mean=0.6, seed=45).assign(in_pit=True, interval="2H"),       # 幣池內的對照比策略好
+                     make_trades(n=20000, mean=-0.5, seed=46).assign(in_pit=False, interval="2H")], ignore_index=True)
+    a, b, led = tmp_path / "t.csv", tmp_path / "c.csv", tmp_path / "l.csv"
+    tr.to_csv(a, index=False), ctl.to_csv(b, index=False)
+    args = ["--trades", str(a), "--name", "fam", "--random", str(b), "--family-trials", "1", "--ledger", str(led), "--log"]
+    assert "beats_control" in run_cli(args)["failed"]
+    run_cli(args), capsys.readouterr()
+    run_cli(args)
+    assert "請確認組數沒有少算" in capsys.readouterr().out

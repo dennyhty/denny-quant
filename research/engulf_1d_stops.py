@@ -84,7 +84,7 @@ def evaluate_all(led: pd.DataFrame) -> pd.DataFrame:
             log_experiment(family="engulf_1d_opt", hypothesis=f"validation_gate {c}", params={"config": c, "n_trials": n_trials},
                            data_source="binance um 1h->1D, PIT top100", period="2020-2026", trades=len(g),
                            exp_r=round(row["mean_r"], 4), t_stat=round(row["t_strict"], 3),
-                           verdict="pass" if res["passed"] else "fail", report="signals/report_engulf_1d_opt_20261122.md",
+                           verdict=res["ledger_verdict"], report="signals/report_engulf_1d_opt_20261122.md",
                            notes=f"{res['verdict']}; configs=0")
         rows.append(row)
     out = pd.DataFrame(rows)

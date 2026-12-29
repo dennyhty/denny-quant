@@ -67,6 +67,7 @@ class GateConfig:
     n_trials: int = field(default_factory=_default_trials)
     # 以下仍是過關條件
     max_corr: float = 0.5           # 與基準（實盤維加斯）日報酬相關係數上限
+    min_overlap: float = 0.5        # 基準至少要涵蓋策略期間的幾成，相關性才算數
     drop_top_coins: int = 5         # 穩健性：拿掉總 R 最高的幾個幣
     risk: float = 0.0025            # 每筆風險（帳戶比例）
     # 以下是規格之外的細部門檻，一樣不要為了讓某個策略過關而調整
@@ -93,14 +94,18 @@ def _as_info(chk: dict) -> dict:
 
 
 def _prepare(trades: pd.DataFrame, rcol: str, what: str = "trades") -> pd.DataFrame:
-    """檢查必要欄位、時間轉 UTC、丟掉 R 是 NaN 的列。"""
+    """檢查必要欄位、時間轉 UTC。R 或時間有空值就報錯：默默丟掉虧損的列，會讓賠錢的策略看起來過關。"""
     missing = [c for c in (*REQUIRED_COLUMNS, rcol) if c not in trades.columns]
     if missing:
         raise ValueError(f"{what} 缺少欄位：{missing}")
     df = trades.copy()
     for c in ("time", "exit_t"):
         df[c] = pd.to_datetime(df[c], utc=True)
-    return df[df[rcol].notna()].reset_index(drop=True)
+    bad = {c: int(n) for c, n in ((rcol, (~np.isfinite(df[rcol].astype(float))).sum()), ("time", df["time"].isna().sum()),
+                                  ("exit_t", df["exit_t"].isna().sum())) if n}
+    if bad:
+        raise ValueError(f"{what} 有空值或無限大（欄位: 筆數）{bad}；請先查清楚原因再自己處理，關卡不會幫忙丟掉")
+    return df.reset_index(drop=True)
 
 
 def _entry_key(df: pd.DataFrame) -> np.ndarray:
@@ -163,8 +168,8 @@ def _cluster_ids(df: pd.DataFrame) -> tuple[np.ndarray, str]:
 def family_p(df: pd.DataFrame, family_trials: int, cfg: GateConfig, rcol: str = "r_net", boot: int = 20_000) -> dict:
     """新規則的統計檢定：單組 p（四種分群 t 分配與自助法取最差）x 家族組數，和上限比。"""
     from scipy import stats   # 只有研究用得到，延後匯入
-    if int(family_trials) < 1:
-        raise ValueError("family_trials 至少是 1")
+    if isinstance(family_trials, bool) or family_trials != int(family_trials) or family_trials < 1:
+        raise ValueError("family_trials 必須是 1 以上的整數")
     x, ps = df[rcol].to_numpy(float), {}
     for name, fn in CLUSTERINGS.items():
         mean, se, _, _, g = cluster_stats(x, fn(df))
@@ -225,12 +230,15 @@ def _check_control(main_mean: float, controls: list[pd.DataFrame] | None, rcol: 
     return _check(PASS if ok else FAIL, main_mean, ms, f"策略 {main_mean:+.4f}R；對照 " + "、".join(f"{m:+.4f}R" for m in ms), label)
 
 
-def _check_slippage(df: pd.DataFrame) -> dict:
+def _check_slippage(df: pd.DataFrame, main_mean: float) -> dict:
     label = "滑價加倍後 > 0"
     if "r_slip2" not in df.columns:
         return _check(SKIPPED, None, "> 0", "交易沒有 r_slip2 欄，略過（不算通過）", label)
     m = float(df["r_slip2"].mean(skipna=False))
+    if m > main_mean:
+        return _check(FAIL, m, "> 0", f"滑價加倍後平均 {m:+.4f}R 反而比原本 {main_mean:+.4f}R 高，資料有誤", label)
     return _check(PASS if _pos(m) else FAIL, m, "> 0", f"滑價加倍後平均 {m:+.4f}R", label)
+
 
 def _check_sample_split(df: pd.DataFrame, rcol: str, cfg: GateConfig) -> dict[str, dict]:
     oos = pd.Timestamp(cfg.oos_start, tz="UTC")
@@ -333,14 +341,18 @@ def _check_corr(df: pd.DataFrame, base: pd.DataFrame | None, rcol: str, cfg: Gat
     if base is None:
         return _check(SKIPPED, None, f"< {cfg.max_corr}", "沒提供基準帳本，略過（不算通過）", label)
     base = _prepare(base, rcol, "baseline")
-    lo = min(df["time"].min(), base["time"].min())
-    hi = max(df["exit_t"].max(), base["exit_t"].max())
+    # 只比兩邊都有資料的期間；期間外補 0 會把相關性稀釋掉
+    lo = max(df["time"].min(), base["time"].min()).floor("D")
+    hi = min(df["exit_t"].max(), base["exit_t"].max()).floor("D")
+    days, need = (hi - lo).days + 1, cfg.min_overlap * ((df["exit_t"].max() - df["time"].min()).days + 1)
+    if days < need:
+        return _check(SKIPPED, None, f"< {cfg.max_corr}", f"和基準重疊只有 {max(days, 0)} 天，不到策略期間的 {cfg.min_overlap:.0%}，略過（不算通過）", label)
     a = daily_returns(df, rcol, cfg.risk, lo, hi)
     b = daily_returns(base, rcol, cfg.risk, lo, hi)
     corr = float(a.corr(b)) if a.std() > 0 and b.std() > 0 else float("nan")
     ok = bool(np.isfinite(corr) and corr < cfg.max_corr)
     return _check(PASS if ok else FAIL, corr, f"< {cfg.max_corr}",
-                  f"出場日加總的日報酬相關係數（{len(a)} 天，基準 {len(base)} 筆）", label)
+                  f"出場日加總的日報酬相關係數（重疊 {len(a)} 天，基準 {len(base)} 筆）", label)
 
 
 def _check_robustness(df: pd.DataFrame, rcol: str, cfg: GateConfig) -> dict[str, dict]:
@@ -396,6 +408,7 @@ def evaluate(trades: pd.DataFrame, baseline: pd.DataFrame | None = None, random_
       checks     名稱 -> {label, value, threshold, passed, status(pass/fail/skipped/info), detail}
       passed     所有必要檢查都跑了、而且都通過（incomplete 時一定是 False）
       verdict    文字結論；隨機基準／高原／相關性有任何一項被略過則標示 incomplete
+      ledger_verdict 寫進實驗帳本用的 pass / fail / info（不完整記 info，不能記成 fail）
       incomplete 是否有被略過的必要檢查；skipped / failed 列出名稱
       info       一些摘要數字；config 為使用的門檻
     """
@@ -413,7 +426,7 @@ def evaluate(trades: pd.DataFrame, baseline: pd.DataFrame | None = None, random_
                           _check(SKIPPED, None, f"<= {cfg.family_alpha:.1%}", "沒給家族組數 family_trials，略過（不算通過）", "家族 p 值"))
     checks["halves"] = _check_halves(df, rcol)
     checks["beats_control"] = _check_control(main_mean, controls, rcol)
-    checks["double_slippage"] = _check_slippage(df)
+    checks["double_slippage"] = _check_slippage(df, main_mean)
     checks["plateau"] = _check_plateau(main_mean, neighbors, rcol, cfg)
     checks["baseline_corr"] = _check_corr(df, baseline, rcol, cfg)
     checks.update(_check_robustness(df, rcol, cfg))
@@ -441,7 +454,8 @@ def evaluate(trades: pd.DataFrame, baseline: pd.DataFrame | None = None, random_
         verdict = "PASS 通過：所有檢查都通過"
     info = {"trades": n, "mean_r": main_mean, "rcol": rcol, "first_entry": str(df["time"].min()),
             "last_exit": str(df["exit_t"].max()), "symbols": int(df["symbol"].nunique()), **dsr_info}
-    return {"checks": checks, "passed": passed, "verdict": verdict, "incomplete": incomplete, "failed": failed,
+    ledger = "fail" if failed else ("info" if incomplete else "pass")
+    return {"checks": checks, "passed": passed, "ledger_verdict": ledger, "verdict": verdict, "incomplete": incomplete, "failed": failed,
             "skipped": skipped, "info": info, "config": asdict(cfg)}
 
 
@@ -491,10 +505,10 @@ def run_cli(argv: list[str] | None = None) -> dict:
     ap.add_argument("--trades", required=True, help="逐筆交易 csv(.gz)")
     ap.add_argument("--name", required=True, help="策略名稱（記進帳本時當 family）")
     ap.add_argument("--pool", default="in_pit",
-                    help="幣池欄位（True 的才算）；會用 pit_backtest.book 轉成實盤帳本。'none' 表示檔案已經是帳本")
+                    help="幣池欄位（True 的才算）；會用 pit_backtest.book 轉成實盤帳本，對照和鄰近也一起轉。'none' 表示檔案已經是帳本")
     ap.add_argument("--rcol", default="r_net")
     ap.add_argument("--baseline", help="基準帳本（算相關性）csv(.gz)；有幣池欄位時會用 --baseline-pool 轉帳本")
-    ap.add_argument("--baseline-pool", default="in_pit")
+    ap.add_argument("--baseline-pool", help="預設：有 in_pit 欄就用它轉帳本，沒有就當作已經是帳本")
     ap.add_argument("--random", dest="random_baseline", action="append", default=[], help="對照的交易 csv(.gz)，可重複，每個都要贏")
     ap.add_argument("--neighbor", action="append", default=[], help="鄰近參數的交易 csv(.gz)，可重複")
     ap.add_argument("--oos-start", default=GateConfig.oos_start)
@@ -507,8 +521,10 @@ def run_cli(argv: list[str] | None = None) -> dict:
     a = ap.parse_args(argv)
 
     def as_book(df: pd.DataFrame, pool: str) -> pd.DataFrame:
-        if pool.lower() == "none" or pool not in df.columns:
+        if pool.lower() == "none":
             return df
+        if pool not in df.columns:
+            raise ValueError(f"檔案沒有幣池欄位 {pool}；已經是單一帳本的話請用 --pool none")
         from research.pit_backtest import book   # 延後匯入：book 會拉進整個回測相依套件
         return book(df, pool)
 
@@ -517,10 +533,15 @@ def run_cli(argv: list[str] | None = None) -> dict:
     if a.n_trials is not None:
         kw["n_trials"] = a.n_trials
     cfg = GateConfig(**kw)
-    res = evaluate(tr, baseline=as_book(_load(a.baseline), a.baseline_pool) if a.baseline else None,
-                   random_baseline=[_load(p) for p in a.random_baseline] or None,
-                   cfg=cfg, rcol=a.rcol, neighbors=[_load(p) for p in a.neighbor] or None)
+    base = _load(a.baseline) if a.baseline else None
+    if base is not None:
+        base = as_book(base, a.baseline_pool or ("in_pit" if "in_pit" in base.columns else "none"))
+    res = evaluate(tr, baseline=base, random_baseline=[as_book(_load(p), a.pool) for p in a.random_baseline] or None,
+                   cfg=cfg, rcol=a.rcol, neighbors=[as_book(_load(p), a.pool) for p in a.neighbor] or None)
     print(report_md(res, a.name))
+    known = trials(a.name, a.ledger, count_configs=True)
+    if a.family_trials is not None and a.family_trials < known:
+        print(f"⚠ 帳本裡「{a.name}」已記了 {known} 組，比 --family-trials {a.family_trials} 多，請確認組數沒有少算。\n")
     if a.log:
         ck = res["checks"]
         t_min = ck["cluster_t"]["value"]
@@ -532,7 +553,7 @@ def run_cli(argv: list[str] | None = None) -> dict:
             trades=res["info"]["trades"], exp_r=round(res["info"]["mean_r"], 4),
             t_stat=round(t_min, 3) if np.isfinite(t_min) else "",
             sharpe=round(res["info"].get("sharpe_annual", float("nan")), 3),
-            verdict="fail" if res["failed"] else ("info" if res["incomplete"] else "pass"),
+            verdict=res["ledger_verdict"],
             report=a.report, notes=f"validation_gate; {res['verdict']}")
         print(f"已寫入實驗帳本：{exp_id}", file=sys.stderr)
     return res
