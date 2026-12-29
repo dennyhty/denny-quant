@@ -1,0 +1,16 @@
+{
+ "airdrop_symbols_in_titles": 64,
+ "n_air": 64,
+ "n_other": 594,
+ "mean_air": 0.1244,
+ "mean_other": 0.124,
+ "diff": 0.0003,
+ "t_diff": 0.0,
+ "t_air": 1.05,
+ "t_other": 3.46,
+ "post2024_air": 0.1244,
+ "post2024_other": 0.1194,
+ "n_air_post2024": 64,
+ "win_air": 0.547,
+ "win_other": 0.621
+}
