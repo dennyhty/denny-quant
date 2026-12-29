@@ -283,9 +283,12 @@ def test_cli_rejects_unknown_pool(tmp_path):
 
 
 def test_cli_applies_pool_to_controls_and_warns_on_undercounted_family(tmp_path, capsys):
-    tr = make_trades(mean=0.2, seed=44).assign(in_pit=True, interval="2H")
-    ctl = pd.concat([make_trades(mean=0.6, seed=45).assign(in_pit=True, interval="2H"),       # 幣池內的對照比策略好
-                     make_trades(n=20000, mean=-0.5, seed=46).assign(in_pit=False, interval="2H")], ignore_index=True)
+    def pit(df, inside):
+        df = df.sort_values("time").reset_index(drop=True)
+        return df.assign(in_pit=inside, interval="2H", kind=1, coin=df["symbol"], i=range(len(df)), j=range(1, len(df) + 1))
+    tr = pit(make_trades(mean=0.2, seed=44), True)
+    ctl = pd.concat([pit(make_trades(mean=0.6, seed=45), True),       # 幣池內的對照比策略好
+                     pit(make_trades(n=20000, mean=-0.5, seed=46), False)], ignore_index=True)
     a, b, led = tmp_path / "t.csv", tmp_path / "c.csv", tmp_path / "l.csv"
     tr.to_csv(a, index=False), ctl.to_csv(b, index=False)
     args = ["--trades", str(a), "--name", "fam", "--random", str(b), "--family-trials", "1", "--ledger", str(led), "--log"]
