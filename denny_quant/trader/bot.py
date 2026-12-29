@@ -54,7 +54,7 @@ from ..signals.tracker import breakeven, track
 from ..universe import TOP100, binance_perp_for, monthly_top
 from .binance import DEAD, NOT_FOUND, POST_ONLY_REJECT, BinanceError, BinanceFutures, OrderUnknown
 from .risk import RiskRules, can_open, risk_multiplier
-from .sizing import Filters, fmt, parse_filters, plan_size, split
+from .sizing import Filters, floor_to, fmt, parse_filters, plan_size, split
 
 BAR = {"2H": pd.Timedelta(hours=2), "4H": pd.Timedelta(hours=4), "1D": pd.Timedelta(days=1)}
 VEGAS, ENGULF, NEW_LISTING, DELIST, UPBIT = "vegas_trend", "engulf_1d", new_listing.NAME, delist_short.NAME, upbit_listing.NAME
@@ -188,6 +188,16 @@ class PlannedExit(RuntimeError):
 
 class PartialClose(RuntimeError):
     """市價平倉只成交一部分（盤口太薄）。"""
+
+
+# 價位 / 數量不合單位時幣安回的錯誤：-4014 價格單位、-1111 小數位數、-1013 規格檢查、-4023 數量單位、-4004 低於最小數量。
+# 列多了無妨：重抓規格後單位真的變了才會重送
+RULE_CODES = (-4014, -1111, -1013, -4023, -4004)
+
+
+def fetch_filters(client) -> dict[str, Filters]:
+    """重抓合約規格；沒有單位的（回應缺欄位）不要，免得蓋掉原本能用的。"""
+    return {k: f for k, f in parse_filters(client.exchange_info()).items() if f.step > 0 and f.tick > 0}
 
 
 def _warn(pos: dict, msg: str) -> None:
@@ -432,6 +442,8 @@ class Trader:
             self._abort_corrupt(e)
         if hasattr(broker, "checkpoint"):
             broker.checkpoint = self._checkpoint
+        if hasattr(broker, "filters"):
+            broker.filters = filters  # 同一份：下單被拒時重抓的規格，之後的進場也用
         self._audit_at = 0.0  # 上次比對倉位的時間（秒）
         self._clock = time.time  # 測試可以換掉
         self._wait = lambda ev, t: ev.wait(t)  # 等推播事件（測試換成假的，不真的睡）
@@ -875,9 +887,9 @@ class Trader:
             if adopt is None:
                 self.store.entering.pop(pid)
                 continue
-            # 合約規格用送單當時記下的：幣安把合約改成結算中、暫停交易後 filters 裡就沒有它，倉位卻可能還在
-            f = self.filters.get(sig.symbol) or Filters(step=rec["step"], min_qty=0.0, max_qty=1e18, tick=rec["tick"],
-                                                        min_notional=0.0)
+            # 合約規格用送單當時記下的：幣安把合約改成結算中、暫停交易後 filters 裡就沒有它，倉位卻可能還在；
+            # 送單後規格才改的話，數量也不合新單位（掛止損被拒時由 _adopt_rules 換成新的）
+            f = Filters(step=rec["step"], min_qty=0.0, max_qty=1e18, tick=rec["tick"], min_notional=0.0)
             head = f"{_pair(sig.symbol)} {_slot(sig.strategy, sig.interval)} {_side_text(sig.side)}"
             try:
                 # 剛送出的單幾秒內查不到還不能斷定沒下成（馬上重啟也一樣：時間記在存檔裡）
@@ -952,7 +964,17 @@ class Trader:
             del self.store.skipped[k]
         self.store.save()
 
-    def try_open(self, sig: Signal) -> None:
+    def _rules_changed(self, e: Exception, symbol: str, used: Filters) -> bool:
+        """進場單因為價格 / 數量單位被明確拒絕（沒有成交）：重抓規格，真的變了才回 True。"""
+        if not (isinstance(e, BinanceError) and e.code in RULE_CODES and hasattr(self.broker, "fresh_rules")):
+            return False
+        try:
+            self.broker.fresh_rules(symbol)
+        except BinanceError:  # 被封、被限流
+            return False
+        return self.filters[symbol] != used
+
+    def try_open(self, sig: Signal, again: bool = False) -> None:
         pid = pos_id(sig)
         # 同一個訊號已經處理過（進場單還在確認、已經是持倉、或已經平倉結案）：重掃到也不再做，也不推「不做」。
         # 重啟後、或有進場單還在確認時，同一根 K 線會重掃
@@ -998,7 +1020,7 @@ class Trader:
             self._mark_skip(sig, "balance", f"讀不到帳戶餘額（{e}）")
             self.notify(f"{head}，不做：讀不到帳戶餘額（{e}）", link=pos_id(sig))
             return
-        f = self.filters[sig.symbol]
+        f = rules = self.filters[sig.symbol]
         if sig.strategy in (NEW_LISTING, DELIST, UPBIT):  # 倉位約 5 U，剛好在最小名目金額：留 5%，收盤到下單之間跌一點才不會被拒（-4164）
             f = replace(f, min_notional=f.min_notional * 1.05)
         size, why = plan_size(equity, self.cfg.risk * mult, sig.price, sig.sl, f,
@@ -1026,6 +1048,9 @@ class Trader:
         except Exception as e:
             self.store.entering.pop(pos_id(sig), None)
             self._checkpoint()
+            if not again and self._rules_changed(e, sig.symbol, rules):  # 合約規格改了：照新單位重算數量，再做一次
+                print(f"{sig.symbol} 合約規格改了，照新的重新下單（{e}）", flush=True)
+                return self.try_open(sig, again=True)
             self.notify(f"{head}，開倉失敗：{e}", link=pos_id(sig))
             return
         self.store.entering.pop(pos_id(sig), None)
@@ -1179,6 +1204,10 @@ class Trader:
         if now.timestamp() - self._audit_at < AUDIT_EVERY:
             return
         self._audit_at = now.timestamp()
+        try:  # 幣安會改價格單位、數量單位：新的進場要用現在的規格（已有的持倉等下單被拒才換，見 _adopt_rules）
+            self.filters.update(fetch_filters(getattr(self.broker, "client", None) or self.data))
+        except Exception as e:  # 抓不到就用原本的
+            print("更新合約規格失敗:", _clean_err(e), flush=True)
         try:
             self.broker.audit(self.store, self.notify)
         except Exception as e:  # 查不到就下一小時再查，不影響交易
@@ -1450,6 +1479,89 @@ class LiveBroker:
         self._topup_err: set = set()  # 補保證金失敗過的 (幣, 方向, 錯誤)：同樣的錯誤只推一次
         self._topup_capped: set = set()  # 補到單次上限還不夠的 (幣, 方向)：不重複補
         self._extra: dict[tuple, float] = {}  # 已經提醒過的「交易所比記錄多」：同一個差異只推一次
+        self.filters: dict[str, Filters] = {}  # Trader 設成它自己那一份
+        self._rules: tuple[float, dict] = (0.0, {})  # (到什麼時候不重抓, 上次抓到的規格)
+
+    # ---------- 合約規格在持倉期間改變 ----------
+    def fresh_rules(self, symbol: str) -> Filters | None:
+        """現在的合約規格；抓不到回 None（呼叫的人照原本被拒的流程走）。抓失敗 60 秒內不再試，不能一直拖住持倉管理。
+        被封、被限流要往外丟：那不是「規格沒變」，不能接著去撤舊止損。"""
+        if time.time() >= self._rules[0]:
+            try:
+                got, wait = fetch_filters(self.client), 5
+                self.filters.update(got)
+            except Exception as e:
+                if isinstance(e, BinanceError) and e.status in (418, 429):
+                    raise
+                print(f"{symbol} 重抓合約規格失敗: {_clean_err(e)}", flush=True)
+                got, wait = {}, 60
+            self._rules = (time.time() + wait, got)
+        return self._rules[1].get(symbol)
+
+    def _adopt_rules(self, pos: dict, e: BinanceError, strict: bool = True) -> bool:
+        """這張單的減倉單因為單位被拒：重抓規格，真的變了就換成新單位並回 True（呼叫的人重送一次），否則回 False。
+        剩下的整個不到新的最小數量時不換（換了會被當成已經平掉）：strict 丟一般例外，move_stop 就不會去撤還掛著的舊止損。"""
+        if e.code not in RULE_CODES:
+            return False
+        f = self.fresh_rules(pos["symbol"])
+        if f is None or (f.step, f.tick) == (pos["step"], pos["tick"]):
+            return False
+        if floor_to(pos["remaining"], f.step) < max(f.step, f.min_qty) - 1e-12:
+            if not strict:
+                return False
+            raise RuntimeError(f"幣安把最小下單量改成 {max(f.step, f.min_qty):g}，這張只剩 {pos['remaining']:g}，"
+                               f"程式沒辦法掛新止損也平不掉，請到幣安手動處理（已掛著的止損不動）") from e
+        _warn(pos, f"幣安改了合約規格（價格單位 {pos['tick']:g} → {f.tick:g}，數量單位 {pos['step']:g} → {f.step:g}），"
+                   f"掛單改用新單位，止損往保護的方向取整")
+        pos["step"], pos["tick"], pos["new_rules"] = f.step, f.tick, True
+        return True
+
+    def _shave(self, pos: dict) -> None:
+        """換過規格的單：不足一個新數量單位的零頭掛不了止損也平不掉，從剩餘數量拿掉並推播，請人手動平。不算進損益。
+        規格改之前掛的止盈照舊數量成交，每次都可能再多出零頭：累積滿一個單位、而且確定還在交易所上，就加回來一起保護。
+        所以每張單不管理的零頭一定少於一個單位。"""
+        if not pos.get("new_rules"):
+            return
+        step, old = pos["step"], pos.get("dust", 0.0)
+        whole = lambda x: float(fmt(floor_to(x, step), step))
+        left = whole(pos["remaining"])
+        if old and whole(pos["remaining"] + old) > left:
+            left = max(left, whole(pos["remaining"] + min(old, self._dust_there(pos))))
+        dust = pos["remaining"] + old - left
+        if abs(pos["remaining"] - left) <= 1e-9:
+            return
+        pos["remaining"], pos["dust"] = left, max(0.0, dust)
+        if dust > 1e-9:
+            _warn(pos, f"有 {dust:.6g} 不足新的數量單位 {step:g}，掛不了止損也平不掉，程式不再管理這個零頭"
+                       f"（沒有止損、不算進損益），請到幣安手動平掉")
+
+    def _dust_there(self, pos: dict) -> float:
+        """之前拿掉的零頭還有多少在交易所上（可能已經手動平掉）：倉位扣掉同方向所有單的記錄。不確定就當作沒有。"""
+        if self._siblings is None or any(s.get("pending") for s in self._siblings):
+            return 0.0
+        try:
+            live = self.client.positions().get((pos["symbol"], pos["side"]), 0.0)
+        except Exception as e:
+            print(f"{pos['symbol']} 查倉位失敗: {_clean_err(e)}", flush=True)
+            return 0.0
+        return max(0.0, live - pos["remaining"] - sum(p["remaining"] + p.get("dust", 0.0) for p in self._siblings))
+
+    def _tp_qty(self, pos: dict, n: int) -> float:
+        """第 n 個止盈要掛多少。換過規格的單：取整到新單位，至少一個單位，但不超過扣掉前面止盈後剩下的；不夠分回 0。"""
+        q = pos["slices"][n]
+        if not pos.get("new_rules"):
+            return q
+        step = pos["step"]
+        ahead = sum(x for m, x in enumerate(pos["slices"][:n]) if m >= pos["tps_hit"] and str(m) not in pos.get("tp_early", {}))
+        return max(0.0, min(max(step, floor_to(q, step)), floor_to(pos["remaining"] - ahead, step)))
+
+    @staticmethod
+    def _stop_px(pos: dict, price: float) -> str:
+        """止損價的字串。換過規格的單往保護的方向取整（做多往上、做空往下）：新單位可能很粗，四捨五入會讓虧損變大。"""
+        tick = pos["tick"]
+        if pos.get("new_rules"):
+            price = -floor_to(-price, tick) if pos["side"] == LONG else floor_to(price, tick)
+        return fmt(price, tick)
 
     def equity(self, store: Store) -> float:
         bal = self.client.balance_usdt()
@@ -1497,7 +1609,7 @@ class LiveBroker:
         （TP3 之後接著追蹤止損）。交易所上已經沒有倉位（-2022）：照目前價格把剩下的記帳，manage 隨後結算。
         其他失敗不往外丟（不能擋住止損的檢查），同樣的錯誤只推一次，一小時後再試。"""
         pos.pop("tp_short", None)
-        qty = min(pos["slices"][n], pos["remaining"])
+        qty = min(self._tp_qty(pos, n), pos["remaining"])
         if qty <= pos["step"] / 2:
             return None
         retry = pos.setdefault("tp_retry", {})
@@ -1533,6 +1645,8 @@ class LiveBroker:
                     return self._tp_at_market(pos, n, qty, v, self.client.price(pos["symbol"]))
                 except BinanceError as e2:
                     e = e2
+            if self._adopt_rules(pos, e, strict=False):  # 合約規格改了：照新單位重掛
+                return self._replace_tp(pos, n, name, notify)
             if e.code == -2022 and self._flat(pos):  # 交易所上已經沒有這個倉位：剩下的照目前價格記帳
                 pos["tp_ids"][n] = None
                 self._close_rest(pos, f"t{n + 1}f{v}")
@@ -2127,25 +2241,37 @@ class LiveBroker:
     def _place_tps(self, pos: dict) -> None:
         """掛全部止盈。掛不上的記 None，之後由 manage 補。"""
         tag, sell, symbol = pos["tag"], pos["close_side"], pos["symbol"]
-        step, tick = pos["step"], pos["tick"]
         todo = list(zip(pos["tps"], pos["slices"][:3]))
         pos["tp_ids"] = [None] * len(todo)
         if self.cfg.maker_tp:
             pos["tp_kind"] = "limit"
-        for n, (tp, q) in enumerate(todo):
+        for n, (tp, _) in enumerate(todo):
             # 送之前先記 tp_try（送單前會存檔）：結果不明、或程式在中途被停掉，之後補掛前都會先用編號查
             tries = pos.setdefault("tp_try", {})
             tries[str(n)] = f"{tag}t{n + 1}"
-            try:
+
+            def send():
+                q = self._tp_qty(pos, n)
+                if q <= 0:  # 換過規格、數量不夠分：輪到它時由 manage 用剩下的補
+                    return {}
+                pos["slices"][n] = q
+                qty, px = fmt(q, pos["step"]), fmt(tp, pos["tick"])
                 if self.cfg.maker_tp:
-                    r = self.client.limit_order(symbol, sell, pos["side"], fmt(q, step), fmt(tp, tick),
-                                                f"{tag}t{n + 1}", tif="GTC")
+                    return self.client.limit_order(symbol, sell, pos["side"], qty, px, f"{tag}t{n + 1}", tif="GTC")
+                return self.client.conditional_order(symbol, sell, pos["side"], "TAKE_PROFIT_MARKET", px,
+                                                     quantity=qty, client_id=f"{tag}t{n + 1}")
+            try:
+                try:
+                    r = send()
+                except BinanceError as e:
+                    if not self._adopt_rules(pos, e, strict=False):
+                        raise
+                    r = send()  # 合約規格改了：照新單位重送一次
+                if self.cfg.maker_tp:
                     pos["tp_ids"][n] = r.get("orderId")
                     if self._orders is not None:
                         self._orders.setdefault(symbol, set()).add(r.get("orderId"))
                 else:
-                    r = self.client.conditional_order(symbol, sell, pos["side"], "TAKE_PROFIT_MARKET", fmt(tp, tick),
-                                                      quantity=fmt(q, step), client_id=f"{tag}t{n + 1}")
                     pos["tp_ids"][n] = r.get("algoId")
                 tries.pop(str(n), None)
             except Exception as e:
@@ -2266,14 +2392,27 @@ class LiveBroker:
         """止損用這張單剩下的數量掛（雙向持倉下 SELL+LONG / BUY+SHORT 只會減倉，不會反向開倉）。
         掛上去的數量記在 stop_qty：止損成交時用來判斷有沒有多平到同幣同向另一張單的數量。"""
         self._stop_tried = True
+        cid = f"{pos['tag']}s{version}"
+        if pos.get("new_rules") and floor_to(pos["remaining"], pos["step"]) <= 0:
+            raise RuntimeError(f"剩下的 {pos['remaining']:g} 不足一個數量單位，掛不了止損")  # 下一輪 manage 當零頭處理
+        self._shave(pos)
         qty = pos["remaining"]
         try:
-            r = self._send_stop(pos, price, qty, f"{pos['tag']}s{version}")
+            try:
+                r = self._send_stop(pos, price, qty, cid)
+            except BinanceError as e:
+                if not self._adopt_rules(pos, e):
+                    raise
+                self._shave(pos)  # 合約規格改了：照新單位重送一次，舊止損這時還掛著
+                qty = pos["remaining"]
+                r = self._send_stop(pos, price, qty, cid)
         except BinanceError as e:
             if e.code != -2022:
                 raise
             # 止損數量比交易所上的倉位大（記錄的剩餘數量和實際倉位對不上）：先用實際倉位掛，保住保護，並推播數字
             live = self.client.positions().get((pos["symbol"], pos["side"]), 0.0)
+            if pos.get("new_rules"):
+                live = floor_to(live, pos["step"])
             if live <= pos["step"] / 2 or live >= qty:
                 raise
             _warn(pos, f"交易所上只有 {live:g}，程式記錄剩 {qty:g}，止損先用 {live:g} 掛")
@@ -2288,7 +2427,7 @@ class LiveBroker:
         """送出一張止損。結果不明時把內容記在 stop_try：同一個 id 再送時幣安用戶端會查回前一張，
         價位、數量都一樣才能當成掛好了；內容不同就先把前一張找出來列入待撤，再用新的 id 掛。
         一定先查再送：直接重送被拒（-2021、-2022、被封）時，會以為前一張也不存在。"""
-        want = [cid, fmt(price, pos["tick"]), fmt(qty, pos["step"])]
+        want = [cid, self._stop_px(pos, price), fmt(qty, pos["step"])]
         last = pos.get("stop_try")
         if last:
             o = self._find_stop_try(last)
@@ -2426,6 +2565,9 @@ class LiveBroker:
         """市價平掉這張單剩下的數量，並記下成交。"""
         if pos["remaining"] <= pos["step"] / 2:
             return
+        self._shave(pos)
+        if pos["remaining"] <= 0:
+            return
         n = pos.get("close_n", 0)  # 前面有幾張平倉單只成交一部分：每張用不同的 id，查單才不會查到舊的
         cid = f"{pos['tag']}{reason}" + (f"c{n}" if n else "")
         # 上一次送同一個 id 沒有確定結果（例如中途出錯）：先查單，免得已經平過又再平一次（會平到同幣同向另一張單）
@@ -2435,6 +2577,9 @@ class LiveBroker:
             r = self.client.market_order(pos["symbol"], pos["close_side"], pos["side"],
                                          fmt(pos["remaining"], pos["step"]), cid, **kw)
         except BinanceError as e:
+            if self._adopt_rules(pos, e):  # 合約規格改了：照新單位重送（剛被明確拒絕，沒有這張單）
+                pos.pop("pending_close", None)
+                return self._close_rest(pos, reason)
             if e.code != -2022 or not self._flat(pos):  # -2022：倉位已經不在，沒東西可平
                 if not kw and 400 <= e.status < 500 and e.status != 418:
                     pos.pop("pending_close", None)  # 幣安明確拒絕（例如 -4131）：沒有這張單，重試時不必先查
@@ -2586,7 +2731,7 @@ class LiveBroker:
 
     def _flat(self, pos: dict) -> bool:
         """交易所上這個幣這一邊已經沒有倉位。"""
-        return self.client.positions().get((pos["symbol"], pos["side"]), 0.0) <= pos["step"] / 2
+        return self.client.positions().get((pos["symbol"], pos["side"]), 0.0) <= pos["step"] / 2 + pos.get("dust", 0.0)
 
     def _backup_stop(self, pos: dict) -> bool:
         """市價平倉沒成功、交易所上又沒有止損：把止損掛回 pos["stop"]，不能讓倉位沒有保護。掛不回去回 False。"""
@@ -2896,6 +3041,8 @@ class LiveBroker:
             pos.pop("stop_check", None)
         stop_filled = st == "filled"
         self._settle_stale(pos, stop_filled, siblings)
+        if not stop_filled and pos["remaining"] < pos["step"] * (1 - 1e-6):  # 只剩不足一個單位（換過規格才會）
+            self._shave(pos)
         if pos["remaining"] <= pos["step"] / 2:
             return self.finish(pos)
         stop_price = stop_price or pos["stop"]
@@ -2957,6 +3104,8 @@ class LiveBroker:
             if q > 0:
                 pos["fills"].append([q, price or pos["tps"][n]])
             pos["remaining"] = max(0.0, pos["remaining"] - q)
+            if not stop_filled:
+                self._shave(pos)
             pos["tps_hit"] += 1
             notify(f"{name}：TP{n + 1} 觸及 {pos['tps'][n]:.6g}")
             if stop_filled or pos["remaining"] <= pos["step"] / 2:  # 止損已經成交 / 已經全平：不必再移止損
