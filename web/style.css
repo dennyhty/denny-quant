@@ -222,3 +222,6 @@ a.rcard:active { opacity: .7; }
   .kpis b { font-size: 17px; }
   .funnel b { font-size: 17px; }
 }
+
+/* 手機：對照表只留最常看的欄，不用橫向滑 */
+@media (max-width: 520px) { .tbl .hide-sm { display: none; } .tbl table { font-size: 12px; } .tbl td, .tbl th { padding-left: 4px; padding-right: 4px; } }
