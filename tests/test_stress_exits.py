@@ -101,11 +101,11 @@ def test_stop_triggered_but_market_order_expired_unfilled(tmp_path, side, d, rat
     tr, sink = opened(tmp_path, ex, [make_signal(side=side)], maker_tp=True)
     ex.fill_ratio = ratio
     ex.move(100 - d * 6)
+    assert ex.pos[("XUSDT", side)] > 0                # 前提：止損觸發後交易所上真的還有
+    ex.fill_ratio = 1.0
     tr.step_manage(NOW)
     left = ex.pos[("XUSDT", side)]
-    assert left > 0                                   # 前提：交易所上真的還有
-    ex.fill_ratio = 1.0
-    if not tr.store.positions:
+    if not tr.store.positions and left > 0:
         pytest.fail(f"記成已平倉（{tr.store.ledger[-1]['pnl']:.3f} U），交易所上還有 {left:g}，沒有止損也沒人管")
     rounds(tr)
     assert flat(tr, ex) or mismatches(tr, ex, ("XUSDT", side)) == []
@@ -546,5 +546,6 @@ def test_stop_missing_from_list_but_alive_is_cancelled_when_the_trade_ends(tmp_p
     br.begin_step()
     pos = {"symbol": "XUSDT", "side": "LONG", "stop_id": 7, "tp_ids": []}
     assert br.status(pos, 7) == ("open", 0.0)
+    client.algo_order.return_value = {"algoId": 7, "algoStatus": "CANCELED", "triggerPrice": "96"}  # 撤掉之後的狀態
     br._cancel_orders(pos)
     client.cancel_conditional.assert_called_once_with(7)

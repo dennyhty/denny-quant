@@ -193,7 +193,9 @@ def test_unknown_limit_entry_is_not_left_resting(tmp_path):
     """限價進場其實掛上了：GTX 單不會過期，之後隨時可能成交。要接手或撤掉。"""
     ex, tr, sink = start(tmp_path, plan={"open_limit": ["lost"]})
     rounds(tr)
-    assert wrong(tr, ex) == []
+    # 接手成「限價進場還在等」的單（還沒成交、沒有止損是正常的；mismatches 只看得懂已成交的單）
+    (p,) = tr.store.positions.values()
+    assert ex.entries() == [p["pending"]["order"]] and not tr.store.entering and not ex.positions()
 
 
 def test_unknown_limit_entry_that_fills_later_gets_a_stop(tmp_path):

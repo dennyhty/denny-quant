@@ -167,8 +167,10 @@ def test_new_and_old_stop_both_fire_before_the_old_one_is_cancelled(tmp_path):
         ex.move(95.5)
     ex.before["cancel"] = gap
     rounds(tr)
-    assert a["id"] not in tr.store.positions and len(tr.store.ledger) == 1
+    # A 的舊止損（0.625）多平的數量比 4H 單（0.5）還多：4H 單整張被平掉是事實，要照實結案；剩下的從第三張扣
+    assert a["id"] not in tr.store.positions and tr.store.ledger[0]["id"] == a["id"]
     assert settled(tr, ex) == []
+    assert sum(p["remaining"] for p in tr.store.positions.values()) == pytest.approx(ex.pos[("XUSDT", LONG)])
 
 
 def test_oversized_stop_after_an_over_close_is_fixed_within_seconds(tmp_path):
