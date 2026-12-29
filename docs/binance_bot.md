@@ -223,8 +223,7 @@ systemctl enable --now binance-trader@testnet
 ## Upbit 開盤做空 upbit_listing（2026-12-29 寫好，部署由 Denny 決定）
 
 第五個策略，用同樣的 `--risk`、`--max-risk`、`--max-equity`、pause 檔。規則在 `denny_quant/signals/upbit_listing.py`，來自事先登記的 K1
-（`prereg_upbit_listing_20261229.md`，結果 `reports/signals/report_events_xsec_20261229.md`）。**沒有通過登記的門檻**（t 2.62，門檻 2.69，14 組裡最好的），
-Denny 看過這點後決定直接上實盤；`n_trials` 照回測已記，這裡不再加。
+（`prereg_upbit_listing_20261229.md`，結果 `reports/signals/report_events_xsec_20261229.md`）。照事先登記的舊門檻**沒有通過**（t 2.62，門檻 2.69，14 組裡最好的）。Denny 2026-12-29 把過關門檻改成新規則（放錯機率上限 2.5%）；照新規則 K1 勉強過關（照舊規則 t 2.62 < 2.69 不過），所以不算例外；`n_trials` 照回測已記，這裡不再加。
 
 - **訊號**：每 60 秒讀一次 Upbit `api.upbit.com/v1/market/all`（公開資料，不用金鑰）。**第一次啟動時已經存在的市場一律不做**（記在狀態檔 `upbit.known`），
   之後新出現的韓元（KRW）市場才算事件。事件時間 T0 = 該市場第一根 1 分 K（`/v1/candles/minutes/1` 往前翻頁）。
