@@ -38,7 +38,7 @@ import queue
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from dataclasses import dataclass, field, replace
 from functools import partial
 from datetime import datetime, timezone
@@ -52,7 +52,7 @@ from ..signals import delist_short, get, new_listing, upbit_listing
 from ..signals.strategy import LONG, Signal
 from ..signals.tracker import breakeven, track
 from ..universe import TOP100, binance_perp_for, monthly_top
-from .binance import DEAD, NOT_FOUND, POST_ONLY_REJECT, BinanceError, BinanceFutures, OrderUnknown
+from .binance import DEAD, NOT_FOUND, NOT_TRADING, POST_ONLY_REJECT, BinanceError, BinanceFutures, OrderUnknown
 from .risk import RiskRules, can_open, risk_multiplier
 from .sizing import Filters, fmt, parse_filters, plan_size, split
 
@@ -70,6 +70,9 @@ LABEL = {"paper": "幣安紙上交易", "testnet": "幣安測試網", "live": "�
 AUDIT_EVERY = 3600.0  # 多久比對一次交易所倉位和程式記錄（秒）；一次只用一個 positions 請求
 OUTAGE_GRACE = 600.0  # 連續失敗超過幾秒才推警報（短暫斷線不吵人）
 RETRY_PAUSE = 5.0     # 掃描時抓不到 K 線的幣，等幾秒再補抓一次
+SCAN_BUDGET = 240.0   # 一次收盤掃描最多抓幾秒的 K 線（平常幾秒就好）；K 線全部逾時的時候，剩下的幣不再一個一個等
+SCAN_MANAGE_EVERY = 15.0  # 掃描超過幾秒還沒好，中間就先管理一次持倉（之後每隔這麼久一次）
+KLINE_BACKOFF = 60.0  # 持倉管理查 K 線逾時後，幾秒內其他持倉不再查（每張單都等逾時會拖住止損的處理）
 BACKUPS_KEEP = 7      # 狀態檔每天備份一份，留幾份
 DEBOUNCE = 1.0        # 推播叫醒後等一下再跑：一批事件只跑一輪，幣安那邊也已經查得到
 STREAM_GAP = 3.0      # 推播觸發的兩輪之間至少隔幾秒（事件很多時不要一直打 API）
@@ -562,7 +565,10 @@ class Trader:
     def find_signals(self, interval: str, close: pd.Timestamp, strategy: str = VEGAS) -> list[Signal]:
         if self.cfg.auto_coins:
             self.refresh_coins()
+        give_up = self._clock() + SCAN_BUDGET
         def one(sym):
+            if self._clock() > give_up:
+                return None
             try:
                 df = self.data.klines(sym, interval, self.cfg.bars)
             except Exception as e:
@@ -580,10 +586,13 @@ class Trader:
             return sigs
         def scan(syms):
             with ThreadPoolExecutor(4) as ex:
-                return list(zip(syms, ex.map(one, syms)))
+                jobs = [ex.submit(one, x) for x in syms]
+                while wait_futures(jobs, timeout=SCAN_MANAGE_EVERY).not_done:  # 正常幾秒就抓完，不會走到這裡
+                    self._manage_in_scan()
+                return [(x, j.result()) for x, j in zip(syms, jobs)]
         res = scan(list(self.symbols))
         failed = [sym for sym, r in res if r is None]
-        if failed:  # 抓不到的幣補抓一次，不然這根的訊號就永遠漏掉了
+        if failed and self._clock() <= give_up:  # 抓不到的幣補抓一次，不然這根的訊號就永遠漏掉了
             time.sleep(RETRY_PAUSE)
             retry = dict(scan(failed))
             res = [(sym, retry.get(sym, r)) for sym, r in res]
@@ -594,12 +603,24 @@ class Trader:
         found = [s for _, batch in res for s in batch or []]
         return sorted(found, key=lambda s: s.symbol)
 
+    def _manage_in_scan(self) -> None:
+        """掃描卡住（K 線逾時）時先管理持倉：補止損、移保本不能等掃描。和平常的管理在同一條執行緒，不會同時跑兩份；
+        掃描的執行緒只抓 K 線，不碰持倉記錄。出錯不能讓掃描中斷。"""
+        try:
+            self.step_manage(pd.Timestamp(self._clock(), unit="s", tz="UTC"))
+        except Exception as e:
+            print("本輪失敗（掃描中的持倉管理）:", _clean_err(e), flush=True)
+
     def find_new_listings(self, close: pd.Timestamp) -> list[Signal]:
         """剛好上架滿 1 天的新幣。名單看正式站的 exchangeInfo；抓不到就丟例外，下一輪再試（這根還沒記成已處理）。"""
         syms = new_listing.candidates(self.data.exchange_info(), int(close.timestamp() * 1000))
         sigs, failed = [], []
+        managed = self._clock()
         for sym in syms:
             for attempt in (0, 1):
+                if self._clock() - managed > SCAN_MANAGE_EVERY:
+                    self._manage_in_scan()
+                    managed = self._clock()
                 try:
                     sig = new_listing.signal_at(sym, self.data.klines(sym, new_listing.INTERVAL, 12), close)
                 except Exception as e:
@@ -1088,7 +1109,7 @@ class Trader:
         if "remaining" not in pos:  # 紙上交易沒有 remaining
             return False
         return (any(pos.get(k) for k in ("close_retry", "stale_stops", "stale_filled", "stop_try", "pending_tp", "tp_short",
-                                              "tp_try", "stop_check")) or pos.get("stop_want") is not None or pos.get("stop_id") is None
+                                              "tp_try", "stop_check", "settle_seen")) or pos.get("stop_want") is not None or pos.get("stop_id") is None
                 or pos["remaining"] <= pos["step"] / 2)
 
     def step_manage(self, now: pd.Timestamp) -> None:
@@ -1137,7 +1158,7 @@ class Trader:
                 planned = isinstance(e, PlannedExit)
                 # 連線錯誤的文字帶整串網址（時間戳、簽章每次不同）：拿掉，不然「同樣的錯誤只推一次」比不出來，簽章也不該進推播
                 msg = f"{_pair(pos['symbol'])} {_pslot(pos)}{'：' if planned else ' 管理失敗：'}{_clean_err(e)}"
-                if isinstance(e, BinanceError):
+                if isinstance(e, BinanceError) and pos.get("remaining") is not None:  # 紙上交易沒有 remaining
                     msg += f"（程式記錄剩 {pos.get('remaining'):g}，止損 {pos.get('stop'):.6g}）"
                 if not (planned and e.done):  # 已經平完就不算這輪失敗；沒平完的要算，卡太久才會提醒
                     failed = failed or msg
@@ -1163,6 +1184,8 @@ class Trader:
                        "pnl_source": pos.get("pnl_source", "estimate")}
                 if "pnl_est" in pos:  # 用成交明細算的，也留著估算值方便對照
                     row["pnl_est"] = pos["pnl_est"]
+                if pos.get("settled"):  # 不是程式平的：交易所結算了合約。price_estimated = 結算價是估的
+                    row.update(pos["settled"])
                 self.store.ledger.append(row)
                 del self.store.positions[pid]
                 cum = sum(x["r"] for x in self.store.ledger)
@@ -1449,6 +1472,7 @@ class LiveBroker:
         self._orders: dict[str, set] | None = None  # 這一輪掛著的一般訂單（限價止盈）
         self._topup_err: set = set()  # 補保證金失敗過的 (幣, 方向, 錯誤)：同樣的錯誤只推一次
         self._topup_capped: set = set()  # 補到單次上限還不夠的 (幣, 方向)：不重複補
+        self._kline_fail: tuple[float, str] | None = None  # 上次查 K 線斷線 / 逾時（時間, 錯誤）
         self._extra: dict[tuple, float] = {}  # 已經提醒過的「交易所比記錄多」：同一個差異只推一次
 
     def equity(self, store: Store) -> float:
@@ -2553,6 +2577,20 @@ class LiveBroker:
         pos.pop("stop_unknown", None)
         pos.pop("stop_try", None)
 
+    def _klines(self, pos: dict, limit: int) -> pd.DataFrame:
+        """持倉管理用的 K 線。斷線、逾時（一次要等將近一分鐘）之後 KLINE_BACKOFF 秒內直接當作失敗，不讓每張單各等一次。"""
+        if self._kline_fail and 0 <= time.time() - self._kline_fail[0] < KLINE_BACKOFF:
+            raise RuntimeError(f"K 線查詢失敗，稍後再查（{self._kline_fail[1]}）")
+        try:
+            df = self.client.klines(pos["symbol"], pos["interval"], limit)
+        except BinanceError:  # 幣安有回應：只是這個幣或這次的問題
+            raise
+        except Exception as e:
+            self._kline_fail = (time.time(), _clean_err(e))
+            raise RuntimeError(f"K 線查詢失敗，稍後再查（{self._kline_fail[1]}）") from e
+        self._kline_fail = None
+        return df
+
     def _ema_exit_due(self, pos: dict, now: pd.Timestamp) -> bool:
         """W2 出場（signal.exit["ema_exit"] = EMA 週期，只有新規則的日線吞沒才有）：TP1 觸及之後，
         第一根收完的日線（含 TP1 那一天）收盤跌回（空單漲回）EMA 就該平掉剩下的。
@@ -2568,7 +2606,7 @@ class LiveBroker:
         fill = pd.Timestamp(pos["exit_at"] - (int(ex.get("max_bars") or 0) + 1) * int(ex.get("bar_ms") or 86_400_000),
                             unit="ms", tz="UTC")
         d = 1 if pos["side"] == LONG else -1
-        df = self.client.klines(pos["symbol"], pos["interval"], KLINE_LIMIT)
+        df = self._klines(pos, KLINE_LIMIT)
         df = df[df["time"] + bar <= now].reset_index(drop=True)  # 只留收完的日線
         if df.empty:
             return False
@@ -2580,7 +2618,8 @@ class LiveBroker:
             return False
         i = hit.index[0]
         due = any(d * (df["close"][j] - e[j]) < 0 for j in df.index[df.index >= i])
-        if not due:  # 該平的話不記，平倉失敗下一輪還會再試
+        # 該平的話不記，平倉失敗下一輪還會再試；剛收盤時幣安可能還沒給最新那根，也不能記成查過了，下一輪再查
+        if not due and df["time"].iloc[-1] + bar == bar_close(now, pos["interval"]):
             pos["ema_checked"] = last_close
         return due
 
@@ -2640,7 +2679,8 @@ class LiveBroker:
         try:
             new = self._place_stop(pos, price, version)
         except BinanceError as e:
-            if e.status in (418, 429):  # 被封、被限流不是這個價位掛不上：舊止損留著，下一輪再移
+            # 被封、被限流、合約停止交易都不是這個價位掛不上：舊止損留著，下一輪再移
+            if e.status in (418, 429) or e.code in NOT_TRADING:
                 raise
             err, new = e, None
             if e.code != -2021:
@@ -2781,6 +2821,9 @@ class LiveBroker:
 
     def finish(self, pos: dict) -> float:
         self._cancel_orders(pos)
+        return self._realized(pos)
+
+    def _realized(self, pos: dict) -> float:
         est = self.pnl(pos)
         real = self.fills_pnl(pos)
         if real is None:
@@ -2788,6 +2831,83 @@ class LiveBroker:
             return est
         pos["pnl_source"], pos["pnl_est"] = "fills", est
         return real
+
+    # ---------- 合約被交易所結算 / 下架 ----------
+    def _book_settled(self, pos: dict, err: Exception, notify, siblings) -> float:
+        """管理時出錯：如果是「合約已停止交易 / 不存在」，而且連續兩輪查到交易所上這一邊真的沒有倉位，就照結算結案，回傳損益。
+        不是這種錯就原樣丟回去；倉位還在、查不到、回應是空的都不結案，只提醒一次（文字固定），之後照重試間隔再看。"""
+        e = err
+        for _ in range(8):  # 原因可能包了幾層；限制層數，例外互相指來指去時不會卡死
+            if e is None or (isinstance(e, BinanceError) and e.code in NOT_TRADING):
+                break
+            e = e.__cause__
+        else:
+            e = None
+        if e is None or pos.get("pending"):  # 限價進場還沒結束的不知道成交多少，不能在這裡結案
+            raise err
+        try:
+            amt = self.client.position_amount(pos["symbol"], pos["side"])
+        except Exception as e2:
+            if isinstance(e2, BinanceError) and e2.status == 418:
+                raise
+            print(f"{pos['symbol']} 合約停止交易，倉位查不到: {_clean_err(e2)}", flush=True)
+            amt = None
+        if amt is None or amt > 0:
+            pos.pop("settle_seen", None)
+            raise RuntimeError(f"交易所說這個合約已停止交易或不存在（{e.code}），下不了單，但還不能確認倉位已經結算，先不結案；"
+                               f"可能沒有止損，請到幣安核對，程式會繼續重試") from err
+        if not pos.get("settle_seen"):
+            pos["settle_seen"] = True
+            raise PlannedExit(f"交易所說這個合約已停止交易或不存在（{e.code}），交易所上也沒有倉位了，再確認一次就照結算結案",
+                              done=False) from err
+        try:
+            self._cancel_orders(pos)  # 止盈在結算前成交過一部分的先照實記
+        except BinanceError as e2:
+            if e2.code not in NOT_TRADING:
+                raise
+            print(f"{pos['symbol']} 合約已結算，撤單被拒（沒有掛單可撤）: {e2}", flush=True)
+        left = pos["remaining"]
+        if left > pos["step"] / 2:
+            px, how, est = self._settle_price(pos, siblings)
+            pos["fills"].append([left, px])
+            pos["remaining"] = 0.0
+            pos["settled"] = {"close_reason": "settled", "price_estimated": est}
+            notify(f"{_pair(pos['symbol'])} {_pslot(pos)} {_side_text(pos['side'])}：合約已被交易所結算（{e.code}），"
+                   f"交易所上已經沒有倉位，剩下的 {left:g} 照{how} {px:.6g} 記帳{'（估算，請到幣安核對）' if est else ''}")
+        for k in ("pending_close", "stop_want", "stop_unknown", "close_retry", "settle_seen"):
+            pos.pop(k, None)
+        return self._realized(pos)
+
+    def _settle_price(self, pos: dict, siblings) -> tuple[float, str, bool]:
+        """結算價（價格, 來源說明, 是不是估算）。先找成交明細裡程式不認得的平倉成交，數量要剛好等於同幣同向這幾張單剩下的合計；
+        對不上就用標記價格、最新成交價估。幣安明確說沒有才換下一個來源；斷線、逾時往外丟，下一輪再查，不拿差的價格充數。"""
+        def ask(fn):
+            try:
+                return fn(pos["symbol"])
+            except BinanceError as e:
+                if not 400 <= e.status < 500 or e.status in (418, 429):
+                    raise
+                return None
+        if pos.get("settle_fill"):  # 同方向另一張單結案時已經查到
+            return pos["settle_fill"], "結算的成交價", False
+        group = [pos, *(s for s in siblings if not s.get("pending"))]
+        known = {str(x) for s in group for x in s.get("close_orders") or []}
+        since = max(s.get("alive_at") or s["opened"] for s in group) - 60_000  # 多留一分鐘：兩邊時鐘可能差一點
+        rows = [t for t in ask(self.client.recent_trades) or []
+                if t.get("side") == pos["close_side"] and t.get("positionSide") == pos["side"]
+                and int(t.get("time") or 0) >= since and str(t.get("orderId")) not in known]
+        qty = sum(float(t["qty"]) for t in rows)
+        if rows and abs(qty - sum(s["remaining"] for s in group)) <= pos["step"] / 2:
+            px = sum(float(t["qty"]) * float(t["price"]) for t in rows) / qty
+            for s in group[1:]:
+                s["settle_fill"] = px
+            pos.setdefault("close_orders", []).extend(dict.fromkeys(t["orderId"] for t in rows))
+            return px, "結算的成交價", False
+        for fn, how in ((self.client.mark_price, "標記價格"), (self.client.price, "最新成交價")):
+            px = ask(fn)
+            if px and px > 0:
+                return px, how, True
+        return pos["stop"], "止損價（查不到任何市價）", True
 
     def _absorb_excess(self, pos: dict, extra: float, price: float, siblings) -> None:
         """這張單的止損 / 止盈一共平掉的比它自己剩下的多 extra（止損是用 TP 成交前的數量掛的，或止損成交後
@@ -2837,7 +2957,11 @@ class LiveBroker:
         """管理一張單。做到一半出錯（查單、補止盈失敗）而止損又不見了時，出錯前還沒輪到補止損的話先補上再往外丟。"""
         self._stop_tried, self._siblings = False, siblings
         try:
-            out = self._manage(pos, now, notify, siblings)
+            try:
+                out = self._manage(pos, now, notify, siblings)
+                pos.pop("settle_seen", None)
+            except Exception as e:  # 合約被交易所結算 / 下架了就照結算結案；其他錯誤原樣往外丟
+                out = self._book_settled(pos, e, notify, siblings)
             if pos.get("recheck"):
                 if out is None:
                     self._recheck(pos, siblings)
@@ -2874,6 +2998,8 @@ class LiveBroker:
         st, stop_price = self.status(pos, pos.get("stop_id"))
         if st == "pending":  # 止損剛觸發，等下一輪看成交結果
             return None
+        if st == "open" and time.time() * 1000 - pos.get("alive_at", 0) > 600_000:  # 結算時分辨哪些成交是之後才有的，十分鐘記一次就夠
+            pos["alive_at"] = int(time.time() * 1000)
         if st == "filled":
             pos["stop_check"] = True  # 下面的查詢失敗或還沒有結果時：幾秒後就再看，不等一般輪詢（這張單的止盈還掛著）
             got = self._triggered_qty(pos, self._algo)
@@ -2997,7 +3123,14 @@ class LiveBroker:
             ex = pos["signal"]["exit"]
             notify(f"{name}：{ex.get('exit_text') or '持倉已滿 %s 根 K 線' % ex.get('max_bars', '')}，已市價平倉")
             return self.finish(pos)
-        if self._ema_exit_due(pos, now):
+        kline_err = None
+        try:
+            ema_exit = self._ema_exit_due(pos, now)
+        except Exception as e:  # 查不到日線不能擋住下面的移保本、補止損；做完再往外丟
+            if isinstance(e, BinanceError) and e.status == 418:
+                raise
+            kline_err, ema_exit = e, False
+        if ema_exit:
             # W2：TP1 之後日線收盤跌回（空單漲回）EMA20：市價平掉剩下的，成功後馬上撤止損
             self._exit_market(pos, "e", "日線收盤觸發出場")
             notify(f"{name}：日線收盤{'跌破' if d > 0 else '漲回'} EMA{pos['signal']['exit']['ema_exit']}，已市價平掉剩下的一半")
@@ -3070,7 +3203,7 @@ class LiveBroker:
             if pos.get("trail_checked") != last_close:
                 start = pd.Timestamp(pos["trail_from"], unit="ms", tz="UTC").floor(bar)
                 need = int((now - start) / bar) + 20
-                df = self.client.klines(pos["symbol"], pos["interval"], min(KLINE_LIMIT, need))
+                df = self._klines(pos, min(KLINE_LIMIT, need))
                 seg = df[(df["time"] >= start) & (df["time"] + bar <= now)]
                 if len(seg):
                     ext = float(seg["high"].max() if d > 0 else seg["low"].min())
@@ -3078,5 +3211,8 @@ class LiveBroker:
                     if d * (ts - pos["stop"]) > pos["tick"]:
                         self.move_stop(pos, ts)
                         notify(f"{name}：追蹤止損移到 {ts:.6g}")
-                pos["trail_checked"] = last_close
+                if len(df) and (df["time"] + bar == bar_close(now, pos["interval"])).any():  # 還沒有剛收完的那根：下一輪再查
+                    pos["trail_checked"] = last_close
+        if kline_err is not None:
+            raise kline_err
         return None
