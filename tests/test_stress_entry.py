@@ -543,3 +543,24 @@ def test_random_entry_faults_end_consistent(tmp_path, maker):
         if w:
             bad.append((seed, w))
     assert bad == []
+
+
+def test_entry_record_is_not_dropped_while_the_order_may_not_be_indexed_yet(tmp_path, monkeypatch):
+    """進場單剛送出、程式馬上重啟，查單回「查無此單」（幣安還沒建好）：30 秒內不能當成沒下成而再買一次；
+    過了寬限還查不到才放掉。"""
+    import time as _time
+    from denny_quant.trader import bot as botmod
+    from denny_quant.trader.bot import client_tag, pos_id
+    ex = Chaos()
+    tr, sink = make_trader(tmp_path, LiveBroker(ex, ex, Config(maker_entry=False)), ex)
+    sig = make_signal()
+    tr.store.entering[pos_id(sig)] = {"signal": sig.to_dict(), "tag": client_tag(sig), "t": _time.time(), "qty": 0.625,
+                                      "base_usdt": 1.0, "risk_mult": 1.0, "step": 0.001, "tick": 0.01}
+    tr.step_manage(NOW)
+    tr.try_open(sig)                                    # 重掃到同一個訊號
+    assert pos_id(sig) in tr.store.entering and not ex.positions() and not tr.store.positions
+    monkeypatch.setattr(botmod, "ENTRY_LOOKUP_GRACE", 0.0)   # 過了寬限
+    tr.step_manage(NOW)
+    assert not tr.store.entering
+    tr.try_open(sig)                                    # 這時重掃才會真的進場
+    assert len(tr.store.positions) == 1

@@ -23,6 +23,9 @@ SCAN = T0 + pd.Timedelta(seconds=20)
 @pytest.fixture(autouse=True)
 def fast_disk(monkeypatch):
     monkeypatch.setattr(botmod.os, "fsync", lambda fd: None)
+    # 這裡的「重啟」是瞬間的；真的重啟要幾秒到幾十秒。進場單剛送出的查單寬限（30 秒內查無此單先不下結論）
+    # 在這些掃描裡當作已經過了，寬限本身在 test_stress_entry.py 另外測
+    monkeypatch.setattr(botmod, "ENTRY_LOOKUP_GRACE", 0.0)
 
 
 class Killed(BaseException):
