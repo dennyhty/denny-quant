@@ -204,6 +204,69 @@ def test_tps_fit_again_after_a_sibling_took_part_of_this_trade(tmp_path):
     assert settled(tr, ex) == []
 
 
+def shrunk(tmp_path):
+    """B 被 A 多平 0.156，TP1 又被幣安取消（同上一個測試）。"""
+    ex = Shared()
+    tr, sink = opened(tmp_path, ex, [sig(), sig("4H", 7.0)], maker_tp=True)
+    a, b = tr.store.positions.values()
+    ex.fill_limit(a["tp_ids"][0])
+    ex.trigger("STOP_MARKET", oid=a["stop_id"])
+    for m, st in enumerate(["EXPIRED", "NEW", "NEW"]):
+        ex.orders[b["tp_ids"][m]]["status"] = st
+    return ex, tr, sink, b
+
+
+def test_shrunk_trade_still_runs_through_all_its_tps(tmp_path):
+    """撤掉的止盈輪到它時要補回來；全程記錄和交易所一致。"""
+    ex, tr, sink, b = shrunk(tmp_path)
+    rounds(tr)
+    assert settled(tr, ex) == [] and b["tp_ids"][2] is None and sum("先撤掉 TP3" in m for m in sink) == 1
+    ex.move(107.5)
+    rounds(tr)
+    ex.move(121.5)
+    rounds(tr)
+    assert settled(tr, ex) == [] and b["tps_hit"] == 2 and b["tp_ids"][2] is not None
+    ex.move(135.5)
+    rounds(tr)
+    assert not tr.store.positions and not ex.positions() and not ex.stops() and not ex.closers(L)
+
+
+@pytest.mark.parametrize("how", ["filled", "partial", "503", "lost"])
+def test_making_room_for_a_tp_survives_a_race(tmp_path, how):
+    """撤 TP3 的時候它剛好成交（全部或一部分）、或撤單出錯：照實記帳，止損一直都在，最後對得上。"""
+    ex, tr, sink, b = shrunk(tmp_path)
+    real, oid = ex.cancel_order, b["tp_ids"][2]
+
+    def race(symbol, o):
+        if o == oid:
+            ex.cancel_order = real
+            if how == "filled":
+                ex.fill_limit(oid)
+            elif how == "partial":
+                ex.partial(oid, 0.03)
+            else:
+                ex.plan["cancel_tp"] = [how]
+        return ex.__class__.cancel_order(ex, symbol, o)
+    ex.cancel_order = race
+    for _ in range(12):
+        b.pop("tp_retry", None)
+        tr.step_manage(NOW)
+        assert ex.stops()
+    assert settled(tr, ex) == [] and tr._urgent == 0
+
+
+def test_replacing_a_tp_normally_cancels_nothing(tmp_path):
+    """數量夠的時候（一般的止盈單不見）只補掛，不可以動其他止盈。"""
+    ex = Shared()
+    tr, _ = opened(tmp_path, ex, [sig(), sig("4H", 7.0)], maker_tp=True)
+    a, _ = tr.store.positions.values()
+    keep = a["tp_ids"][1:]
+    ex.orders[a["tp_ids"][0]]["status"] = "EXPIRED"
+    ex.cancel_order = lambda *x: pytest.fail("不該撤單")
+    rounds(tr)
+    assert a["tp_ids"][1:] == keep and settled(tr, ex) == []
+
+
 # ---------- 三張同向 ----------
 @pytest.mark.parametrize("order", [(0, 1, 2), (2, 1, 0), (1, 2, 0)])
 @pytest.mark.parametrize("px", [95.0, 91.0, 85.0])
@@ -350,6 +413,21 @@ def test_topup_capped_position_that_grows_is_reported_again(tmp_path):
     n = len(sink)
     tr.try_open(sig("4H", 20.0))
     assert len(ex.margin_calls) == 2 or any("強平價" in m for m in sink[n:])
+
+
+def test_topup_cap_still_holds_for_the_same_trades(tmp_path):
+    """同一批單（或其中一張出場後剩下的）補到上限就不再補，不會每小時加錢。"""
+    ex = Shared()
+    tr, sink = capped(tmp_path, ex, 95.5)
+    tr.try_open(make_signal())
+    tr.try_open(sig("4H", 20.0))
+    n, m = len(ex.margin_calls), sum("強平價" in x for x in sink)
+    ex.move(95.9)                                         # 2H 止損，4H 還在
+    rounds(tr)
+    assert len(tr.store.positions) == 1
+    for h in range(1, 5):
+        tr.step_audit(NOW + pd.Timedelta(hours=h))
+    assert len(ex.margin_calls) == n and sum("強平價" in x for x in sink) == m
 
 
 def test_topup_with_unknown_result_does_not_skip_the_other_side(tmp_path):

@@ -41,6 +41,8 @@ NOT_FOUND = -2013   # Order does not exist
 UNKNOWN_ORDER = -2011  # 取消時：Unknown order sent（已成交或已取消）
 POST_ONLY_REJECT = -5022  # 只掛單（GTX）的限價單一掛上去就會成交，幣安拒絕
 DUPLICATE = -4116   # ClientOrderId is duplicated
+# 合約結算中 / 已下架（-4108）、代號不存在（-1121）、合約狀態不對（-1122）。只憑這個不能結案，還要確認倉位真的沒了
+NOT_TRADING = (-4108, -1121, -1122)
 DEAD = ("CANCELED", "EXPIRED", "REJECTED")
 FUNDING_FRESH = 24 * 3_600_000  # 已結算資金費率超過這麼久（毫秒）就當作沒有資料（和回測一樣是 24 小時）
 FUNDING_SPAN = 9 * 3_600_000    # 全市場費率要往回涵蓋多久：結算間隔最長 8 小時，多留 1 小時
@@ -68,6 +70,10 @@ class BinanceError(RuntimeError):
 
 class OrderUnknown(RuntimeError):
     """下單請求送出去了，但不知道幣安有沒有執行（逾時、5xx），用 client id 也查不出結果。"""
+
+
+class UnreadableReply(OrderUnknown):
+    """下單回 HTTP 200 但內容讀不出來（空的、CDN 的 HTML、被截斷）：很可能已經執行，比逾時、5xx 更不能重送。"""
 
 
 class BinanceFutures:
@@ -182,6 +188,9 @@ class BinanceFutures:
             try:
                 data = resp.json()
             except ValueError:
+                if resp.status_code < 400 and method in ("GET", "DELETE"):
+                    # 和沒有回應一樣處理：當成正常內容往下傳的話，查單會被看成「沒有成交」、撤單會被看成「已撤掉」
+                    raise requests.exceptions.InvalidJSONError(f"{path} 回 HTTP {resp.status_code} 但內容讀不出來")
                 data = {"msg": resp.text[:200]}
             if resp.status_code >= 400:
                 code = data.get("code") if isinstance(data, dict) else None
@@ -260,6 +269,9 @@ class BinanceFutures:
     def price(self, symbol: str) -> float:
         return float(self._request("GET", "/fapi/v1/ticker/price", {"symbol": symbol})["price"])
 
+    def mark_price(self, symbol: str) -> float:
+        return float(self._request("GET", "/fapi/v1/premiumIndex", {"symbol": symbol}).get("markPrice") or 0)
+
     def last_funding_rate(self, symbol: str) -> float | None:
         """最近一次「已結算」的資金費率（0.0001 = 0.01%），公開資料不用金鑰；超過 FUNDING_FRESH 沒有結算紀錄回 None。
         不能用 premiumIndex 的 lastFundingRate：那是這一期還在累積的預估值，和回測用的已結算費率不是同一個數字
@@ -317,6 +329,25 @@ class BinanceFutures:
                 out[(p["symbol"], side)] = amt
         return out
 
+    def position_amount(self, symbol: str, position_side: str) -> float | None:
+        """這個合約這一邊的持倉數量；0.0 = 確定沒有（那一列明寫 0）。
+        回應是空的、看不懂、或根本沒有這一列時回 None（正常會列出所有合約，漏掉不能當成沒有倉位）。"""
+        rows = self._request("GET", "/fapi/v2/positionRisk", signed=True)
+        if not isinstance(rows, list) or not rows:
+            return None
+        total = None
+        for p in rows:
+            if p.get("symbol") == symbol and p.get("positionSide") in (position_side, "BOTH", None):
+                if p.get("positionAmt") in (None, ""):
+                    return None
+                total = (total or 0.0) + abs(float(p["positionAmt"]))
+        return total
+
+    def position_symbols(self) -> set:
+        """倉位清單裡列了哪些合約（含數量 0 的）；回應看不懂回空的。"""
+        rows = self._request("GET", "/fapi/v2/positionRisk", signed=True)
+        return {p.get("symbol") for p in rows if isinstance(p, dict)} if isinstance(rows, list) else set()
+
     def position_risk(self) -> dict[tuple[str, str], dict]:
         """(代號, LONG/SHORT) → {"amt": 數量, "liq": 強平價, "entry": 均價, "margin": 逐倉保證金}。只列有倉位的。"""
         out = {}
@@ -359,18 +390,29 @@ class BinanceFutures:
             if e.code != -4046:  # -4046：本來就是逐倉
                 raise
 
-    def _place(self, path: str, params: dict, lookup, dup_ok: bool = False, resend: bool = True) -> dict:
+    def _place(self, path: str, params: dict, lookup, dup_ok: bool = False, resend: bool = True,
+               pass_unreadable: bool = False) -> dict:
         """送出下單，結果不明時先用 client id 查單：查到就當作已下單，查無此單才重送，最多送 3 次。
-        dup_ok：幣安回「client id 重複」時去查那張單，還掛著或已成交就當作已下單（前一次其實成功了）。"""
+        dup_ok：幣安回「client id 重複」時去查那張單，還掛著或已成交就當作已下單（前一次其實成功了）。
+        回 200 但內容讀不出來（沒有單號）：一樣先查單，但市價單、限價單查無此單也不重送（多半已經執行、只是還查不到）；
+        條件單照樣重送：重複的 id 會被幣安擋掉，而止損晚掛比較危險。
+        pass_unreadable：讀不出來的 200 原樣回傳、不查單（只給市價平倉用，見 market_order）。"""
         err = None
         for i in range(3):
             if i == 0 or resend:  # resend=False：只送一次，之後只查單（共查 3 次，隔 1、2、4 秒）
                 try:
-                    return self._request("POST", path, params, signed=True, resend=False)
+                    r = self._request("POST", path, params, signed=True, resend=False)
+                    if pass_unreadable or isinstance(r, dict) and (r.get("orderId") or r.get("algoId")):
+                        return r
+                    err = UnreadableReply(f"{path} 回 HTTP 200 但內容讀不出來（執行狀態不明）")
+                    resend = resend and path.endswith("/algoOrder")
                 except OrderUnknown as e:
                     err = e
                 except BinanceError as e:
                     if not (dup_ok and e.code == DUPLICATE):
+                        if err is not None and path.endswith("/algoOrder"):
+                            # 前一次結果不明：這次被拒不代表前一張不在（可能已掛上、只是還查不到），不能當成乾淨的拒絕
+                            raise OrderUnknown(f"{err}；重送被拒：{e}") from e
                         raise
                     try:
                         found = lookup()
@@ -386,15 +428,15 @@ class BinanceFutures:
                 if q.code == NOT_FOUND and not resend:
                     if i < 2:
                         continue  # 可能只是剛送出還查不到：再等一下查，不重送
-                    raise OrderUnknown(f"{err}；查單回查無此單（也可能只是剛送出還查不到），不重送") from q
+                    raise type(err)(f"{err}；查單回查無此單（也可能只是剛送出還查不到），不重送") from q
                 if q.code == NOT_FOUND:  # 前一次沒有下成，重送安全
                     print(f"{path} 結果不明，查無此單，重送（{err}）", flush=True)
                     continue
-                raise OrderUnknown(f"{err}；查單也失敗：{q}") from q
+                raise type(err)(f"{err}；查單也失敗：{q}") from q
             except (requests.RequestException, OrderUnknown) as q:
-                raise OrderUnknown(f"{err}；查單也失敗：{q}") from q
+                raise type(err)(f"{err}；查單也失敗：{q}") from q
             if not isinstance(found, dict) or not (found.get("orderId") or found.get("algoId")):
-                raise OrderUnknown(f"{err}；查單回應看不懂：{str(found)[:200]}")
+                raise type(err)(f"{err}；查單回應看不懂：{str(found)[:200]}")
             print(f"{path} 結果不明，查單後確認已下單（{err}）", flush=True)
             return found
         raise err
@@ -413,7 +455,9 @@ class BinanceFutures:
                      check_first: bool = False, resend: bool = True) -> dict:
         """市價單。side 是 BUY/SELL，position_side 是 LONG/SHORT（雙向持倉）。回傳含 avgPrice、executedQty、orderId。
         幣安只要求 client id 在「掛著的單」之間不重複，已成交的市價單 id 可以再用，所以不能靠重複 id 擋掉重送：
-        結果不明時一律先查單。check_first：上一次送這個 id 結果不明（例如程式在中間出錯），送之前先查。"""
+        結果不明時一律先查單。例外是平倉（resend=True，進場一律走 entry_market_order）回 200 但內容讀不出來：原樣回傳，
+        交易程式當作全部成交、不再送。丟結果不明的話，下一輪查單還查不到就會再平一次，平到同幣同向的另一張單
+        （沒有確認的代價見 docs/stress_test_20261229.md）。check_first：上一次送這個 id 結果不明（例如程式在中間出錯），送之前先查。"""
         cid = clean_id(client_id)
 
         def lookup():
@@ -429,7 +473,8 @@ class BinanceFutures:
                     raise
         return self._place("/fapi/v1/order", {
             "symbol": symbol, "side": side, "positionSide": position_side, "type": "MARKET",
-            "quantity": quantity, "newClientOrderId": cid, "newOrderRespType": "RESULT"}, lookup, resend=resend)
+            "quantity": quantity, "newClientOrderId": cid, "newOrderRespType": "RESULT"}, lookup, resend=resend,
+            pass_unreadable=resend)
 
     def order_by_id(self, symbol: str, order_id) -> dict:
         """用訂單 id 查一般訂單（含已成交、已取消的）：status、executedQty、avgPrice。"""
@@ -498,6 +543,10 @@ class BinanceFutures:
     def order_trades(self, symbol: str, order_id) -> list[dict]:
         """某一張訂單的成交明細（userTrades 用 orderId 篩，不受 7 天時間範圍限制）。"""
         return self._request("GET", "/fapi/v1/userTrades", {"symbol": symbol, "orderId": order_id}, signed=True)
+
+    def recent_trades(self, symbol: str) -> list[dict]:
+        """這個合約最近的成交明細（不給時間和訂單時，幣安回最近 7 天、最多 1000 筆）。"""
+        return self._request("GET", "/fapi/v1/userTrades", {"symbol": symbol, "limit": 1000}, signed=True)
 
     def realized_since(self, symbol: str, position_side: str, start_ms: int) -> float:
         """某個代號、某一邊（LONG/SHORT）從 start_ms 起的已實現損益減手續費（USDT）。"""

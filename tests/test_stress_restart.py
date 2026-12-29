@@ -578,6 +578,102 @@ def test_backup_from_before_the_entry_does_not_buy_again(tmp_path):
     assert b.ex.positions() == {("XUSDT", LONG): pytest.approx(0.625)}, b.sink
 
 
+def from_old_backup(b, before):
+    """正式檔不見了，只剩進場前的備份。"""
+    for p in b.path.glob("*.bak-*"):
+        p.write_text(before)
+    (b.path / "testnet.json").unlink()
+
+
+def test_missing_state_file_continues_from_backup(tmp_path):
+    b = running(tmp_path)
+    (tmp_path / "testnet.json.bak-20990101").write_text((tmp_path / "testnet.json").read_text())
+    (tmp_path / "testnet.json").unlink()
+    b.start()
+    b.round(2)
+    assert len(b.tr.store.positions) == 1 and b.wrong() == [] and any("不見了" in x for x in b.sink)
+
+
+def test_missing_state_file_with_only_bad_backups_never_trades(tmp_path):
+    b = running(tmp_path)
+    from_old_backup(b, "{")
+    n, m = b.wire.n, len(b.sink)
+    for _ in range(3):
+        with pytest.raises(SystemExit):
+            b.start()
+    assert b.wire.n == n and len(b.sink) == m + 1       # 每 30 秒重開一次，只推播一次
+
+
+def test_first_start_is_not_treated_as_a_recovery(tmp_path):
+    b = Bot(tmp_path, signals=[make_signal()], **LIVE)
+    b.start()
+    assert not b.sink and not b.tr.store.recovered
+    b.round()
+    assert "order" not in b.wire.calls and b.ex.open_orders()       # 平常開倉不多查單
+
+
+@pytest.mark.parametrize("side", [LONG, SHORT])
+def test_resting_entry_missing_from_the_backup_is_adopted(tmp_path, side):
+    """備份之後送出的限價進場單還掛著：接手那一張，不再送，成交後照常有止損止盈。"""
+    b = Bot(tmp_path, side, signals=[make_signal(side=side)], **LIVE)
+    b.start()
+    before = (tmp_path / "testnet.json").read_text()
+    b.round()
+    from_old_backup(b, before)
+    b.start()
+    b.wire.calls.clear()
+    b.round(3)
+    assert orders_sent(b) == [] and len(b.tr.store.positions) == 1 and b.wrong() == []
+    b.step(99.9)
+    b.round(3)
+    assert b.ex.positions() == {("XUSDT", side): pytest.approx(0.625)} and len(b.ex.stops()) == 1 and b.wrong() == []
+
+
+def test_trade_closed_after_the_backup_is_not_opened_again(tmp_path):
+    b = Bot(tmp_path, signals=[make_signal()], **LIVE)
+    b.start()
+    before = (tmp_path / "testnet.json").read_text()
+    b.round()
+    b.step(99.9)
+    b.round()
+    b.step(95.0)
+    b.round(2)
+    assert not b.ex.positions()
+    from_old_backup(b, before)
+    b.start()
+    b.wire.calls.clear()
+    b.round(3)
+    assert orders_sent(b) == [] and sum("不重複開倉" in x for x in b.sink) == 1
+
+
+def test_after_a_recovery_entries_wait_until_the_exchange_answers(tmp_path):
+    """查不到以前有沒有做過就先不開倉，查得到、確定沒做過才開；還原之後的新訊號不受影響。"""
+    b = Bot(tmp_path, signals=[make_signal()], **LIVE)
+    b.start()
+    from_old_backup(b, (tmp_path / "testnet.json").read_text())
+    b.start()
+    b.ex.plan["q_order"] = ["503"] * 2
+    b.round(2)
+    assert not b.ex.open_orders() and not b.tr.store.positions
+    b.round(2)
+    assert len(b.ex.open_orders()) == 1 and len(b.tr.store.positions) == 1
+    b.tr.store.recovered = int(T0.timestamp() * 1000) - 1
+    b.wire.calls.clear()
+    b.tr.try_open(make_signal(interval="4H"))
+    assert "order" not in b.wire.calls and len(b.tr.store.positions) == 2
+
+
+def test_limit_entry_past_its_stop_is_booked(tmp_path):
+    """限價進場成交後價格已越過止損：掛不上止損、市價平掉，這筆虧損要進帳本，之後同一個訊號不再做。"""
+    b = Bot(tmp_path, signals=[make_signal()], **LIVE)
+    b.start()
+    b.round()
+    b.step(95.0)
+    b.round(3)
+    assert not b.ex.positions() and not b.tr.store.positions and not b.ex.stops()
+    assert [r["pnl"] for r in b.tr.store.ledger] == [pytest.approx(b.ex.cash(), abs=0.08)]
+
+
 # ---------- 磁碟滿了 ----------
 class Disk:
     def __init__(self, monkeypatch):
@@ -604,6 +700,7 @@ def test_disk_full_still_manages_every_position(tmp_path, monkeypatch):
     b.step(104.5)
     b.round(5)
     assert sorted(o["trigger"] for o in b.ex.stops()) == [pytest.approx(100.1, abs=0.2)] * 2, b.sink
+    assert "No space" in b.tr._loop_out.reason      # 存檔失敗還是算這輪有問題，超過 10 分鐘會推警報
 
 
 @pytest.mark.parametrize("script", list(SCRIPTS))

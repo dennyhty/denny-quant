@@ -87,6 +87,12 @@ def rounds(tr, n=5, now=NOW):
         tr.step_manage(now)
 
 
+def spec(tick="0.01", step="0.001"):
+    return {"symbols": [{"symbol": "XUSDT", "status": "TRADING", "contractType": "PERPETUAL", "quoteAsset": "USDT", "filters": [
+        {"filterType": "LOT_SIZE", "stepSize": step, "minQty": step, "maxQty": "1000"},
+        {"filterType": "PRICE_FILTER", "tickSize": tick}, {"filterType": "MIN_NOTIONAL", "notional": "5"}]}]}
+
+
 def flat(tr, ex):
     return not tr.store.positions and not ex.positions() and not ex.algo and not ex.open_orders()
 
@@ -143,6 +149,8 @@ def test_missing_stop_after_tick_change_does_not_stay_naked(tmp_path):
     ex = Venue(price=101.0)
     tr, sink = opened(tmp_path, ex, maker_tp=True)     # 止損 96.96
     ex.tick = 0.1
+    # 假交易所原本沒有 exchangeInfo（真的幣安一定有）：沒有它程式無從知道新單位，也不該為了猜而平倉
+    ex.exchange_info = lambda: spec(tick="0.1")
     ex.cancel_conditional(one(tr)["stop_id"])
     rounds(tr, 60)
     assert flat(tr, ex) or len(ex.stops()) == 1, f"60 輪後還是沒有止損，總共只推了 {sum('-4014' in m for m in sink)} 則"
