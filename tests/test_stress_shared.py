@@ -11,14 +11,6 @@ from denny_quant.signals import new_listing
 from denny_quant.trader.binance import BinanceError, OrderUnknown
 from denny_quant.trader.bot import ENGULF, NEW_LISTING, Config, LiveBroker
 
-
-@pytest.fixture(autouse=True)
-def no_lookup_grace(monkeypatch):
-    # 這裡的每一輪是瞬間的，正式環境隔幾秒到幾十秒：結果不明的單「查無此單先等 30 秒」當作已經過了。
-    # 寬限本身在 test_review_round3.py 用假時鐘測
-    monkeypatch.setattr("denny_quant.trader.bot.ENTRY_LOOKUP_GRACE", 0.0)
-
-
 NOW = T0 + pd.Timedelta(minutes=30)
 L, S = ("XUSDT", LONG), ("XUSDT", SHORT)
 

@@ -390,17 +390,19 @@ class BinanceFutures:
             if e.code != -4046:  # -4046：本來就是逐倉
                 raise
 
-    def _place(self, path: str, params: dict, lookup, dup_ok: bool = False, resend: bool = True) -> dict:
+    def _place(self, path: str, params: dict, lookup, dup_ok: bool = False, resend: bool = True,
+               pass_unreadable: bool = False) -> dict:
         """送出下單，結果不明時先用 client id 查單：查到就當作已下單，查無此單才重送，最多送 3 次。
         dup_ok：幣安回「client id 重複」時去查那張單，還掛著或已成交就當作已下單（前一次其實成功了）。
         回 200 但內容讀不出來（沒有單號）：一樣先查單，但市價單、限價單查無此單也不重送（多半已經執行、只是還查不到）；
-        條件單照樣重送：重複的 id 會被幣安擋掉，而止損晚掛比較危險。"""
+        條件單照樣重送：重複的 id 會被幣安擋掉，而止損晚掛比較危險。
+        pass_unreadable：讀不出來的 200 原樣回傳、不查單（只給市價平倉用，見 market_order）。"""
         err = None
         for i in range(3):
             if i == 0 or resend:  # resend=False：只送一次，之後只查單（共查 3 次，隔 1、2、4 秒）
                 try:
                     r = self._request("POST", path, params, signed=True, resend=False)
-                    if isinstance(r, dict) and (r.get("orderId") or r.get("algoId")):
+                    if pass_unreadable or isinstance(r, dict) and (r.get("orderId") or r.get("algoId")):
                         return r
                     err = UnreadableReply(f"{path} 回 HTTP 200 但內容讀不出來（執行狀態不明）")
                     resend = resend and path.endswith("/algoOrder")
@@ -453,7 +455,9 @@ class BinanceFutures:
                      check_first: bool = False, resend: bool = True) -> dict:
         """市價單。side 是 BUY/SELL，position_side 是 LONG/SHORT（雙向持倉）。回傳含 avgPrice、executedQty、orderId。
         幣安只要求 client id 在「掛著的單」之間不重複，已成交的市價單 id 可以再用，所以不能靠重複 id 擋掉重送：
-        結果不明時一律先查單。check_first：上一次送這個 id 結果不明（例如程式在中間出錯），送之前先查。"""
+        結果不明時一律先查單。例外是平倉（resend=True，進場一律走 entry_market_order）回 200 但內容讀不出來：原樣回傳，
+        交易程式當作全部成交、不再送。丟結果不明的話，下一輪查單還查不到就會再平一次，平到同幣同向的另一張單
+        （沒有確認的代價見 docs/stress_test_20261229.md）。check_first：上一次送這個 id 結果不明（例如程式在中間出錯），送之前先查。"""
         cid = clean_id(client_id)
 
         def lookup():
@@ -469,7 +473,8 @@ class BinanceFutures:
                     raise
         return self._place("/fapi/v1/order", {
             "symbol": symbol, "side": side, "positionSide": position_side, "type": "MARKET",
-            "quantity": quantity, "newClientOrderId": cid, "newOrderRespType": "RESULT"}, lookup, resend=resend)
+            "quantity": quantity, "newClientOrderId": cid, "newOrderRespType": "RESULT"}, lookup, resend=resend,
+            pass_unreadable=resend)
 
     def order_by_id(self, symbol: str, order_id) -> dict:
         """用訂單 id 查一般訂單（含已成交、已取消的）：status、executedQty、avgPrice。"""

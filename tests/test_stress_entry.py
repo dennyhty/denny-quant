@@ -12,16 +12,6 @@ from test_trader import LONG, SHORT, T0, F, FakeExchange, make_signal, make_trad
 from denny_quant.trader.binance import BinanceError, OrderUnknown
 from denny_quant.trader.bot import Config, LiveBroker, Trader
 
-
-@pytest.fixture(autouse=True)
-def no_lookup_grace(monkeypatch, request):
-    # 這裡的每一輪是瞬間的，正式環境隔幾秒到幾十秒：結果不明的單「查無此單先等 30 秒」當作已經過了。
-    # 寬限本身在 test_review_round3.py 用假時鐘測
-    if request.node.name.startswith("test_entry_record_is_not_dropped"):  # 這個測試自己測寬限
-        return
-    monkeypatch.setattr("denny_quant.trader.bot.ENTRY_LOOKUP_GRACE", 0.0)
-
-
 NOW = T0 + pd.Timedelta(minutes=30)
 KEY = ("XUSDT", LONG)
 SKEY = ("XUSDT", SHORT)

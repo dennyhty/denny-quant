@@ -1,4 +1,4 @@
-"""第三輪之後的審查找到的問題：平倉單 / 止盈單結果不明時重複送、最小下單量變大、倉位清單漏了合約、備份裡的進場記錄。
+"""第三輪之後的審查找到的問題：平倉單回應讀不出來時重複送、最小下單量變大、倉位清單漏了合約、備份裡的進場記錄。
 只用 test_stress_client 的假幣安和假時鐘。每一類都有「不該觸發」的對照。"""
 import json
 
@@ -24,216 +24,50 @@ def markets(ex, since=0):
     return [c[3]["quantity"] for c in ex.calls[since:] if c[1] == "POST" and c[2].endswith("/order") and c[3]["type"] == "MARKET"]
 
 
-def unread(ex, executed=True, lag=0.0, hide=False, n=1, kind="MARKET"):
-    """前 n 張 kind 單回 HTTP 200 但內容是空的。lag：幾秒後才查得到；hide：用編號永遠查無此單。"""
-    left, ids = [n], set()
-
-    def f(m, path, q):
-        if m == "POST" and path.endswith("/order") and q["type"] == kind and left[0]:
-            left[0] -= 1
-            ids.add(q["newClientOrderId"])
-            ex.not_indexed = lag
-            return Lost(reply(200, "")) if executed else reply(200, "")
-        if m == "GET" and path.endswith("/order") and hide and q.get("origClientOrderId") in ids:
-            return err(-2013, "Order does not exist.")
-        return None
-    ex.fault = f
-
-
 def time_out(pos):
     pos["exit_at"], pos["signal"]["exit"]["max_bars"] = 1, 1
 
 
-# ---------- 1. 平倉單結果不明 ----------
-@pytest.mark.parametrize("which", [0, 1])
-@pytest.mark.parametrize("lag,hide", [(20, False), (25, False), (0, True)])
-def test_unreadable_close_is_never_sent_twice(tmp_path, clock, which, lag, hide):
-    tr, ex, sink, *ps = two(tmp_path, clock)
-    gone, kept = ps[which], ps[1 - which]
-    want, left = kept["remaining"], round(kept["remaining"], 3)
+# ---------- 1. 平倉單回 200 但內容讀不出來：只送一次，不能吃到同幣同向的另一張單 ----------
+@pytest.mark.parametrize("lag", [0, 20, 60], ids=["馬上查得到", "20 秒後才查得到", "60 秒後才查得到"])
+def test_unreadable_time_exit_is_sent_once_and_leaves_the_sibling(tmp_path, clock, lag):
+    tr, ex, sink, kept, gone = two(tmp_path, clock)       # 2H 留著、4H 時間到
+    assert (kept["interval"], gone["interval"]) == ("2H", "4H")
     time_out(gone)
-    unread(ex, lag=lag, hide=hide)
+    ex.not_indexed = lag
+    ex.fault = once("POST", "/order", Lost(reply(200, "")))
     n = len(ex.calls)
     manage(tr, clock, 12, gap=5)
-    assert len(markets(ex, n)) == 1 and ex.live() == pytest.approx(left)
-    assert list(tr.store.positions.values()) == [kept] and kept["remaining"] == want and protected(ex)
-    (row,) = tr.store.ledger
-    assert bool(row.get("price_estimated")) == hide and any("估算記帳" in m for m in sink) == hide
+    assert markets(ex, n) == ["0.500"] and ex.live() == pytest.approx(0.625)
+    assert list(tr.store.positions.values()) == [kept] and kept["remaining"] == pytest.approx(0.625)
+    assert len(ex.stops()) == 1 and protected(ex) and len(tr.store.ledger) == 1
 
 
-def test_unindexed_close_uses_the_real_fill_from_the_trade_list(tmp_path, clock):
+@pytest.mark.parametrize("lag", [0, 20, 60], ids=["馬上查得到", "20 秒後才查得到", "60 秒後才查得到"])
+def test_unreadable_market_take_profit_is_sent_once_and_leaves_the_sibling(tmp_path, clock, lag):
     tr, ex, sink, a, b = two(tmp_path, clock)
-    time_out(a)
-    unread(ex, hide=True)
-    manage(tr, clock, 1)
-    ex.px["XUSDT"] = 90.0                                 # 之後的價格不能拿來記帳
-    oid = max(ex.orders)
-    ex.trades[None] = [{**ex.trades[oid][0], "side": "SELL", "time": int(clock.now * 1000)}]
-    ex.stops()[0]["triggerPrice"] = "80"
-    manage(tr, clock, 10, gap=5)
-    (row,) = tr.store.ledger
-    assert row["pnl"] == pytest.approx(0) and row["pnl_source"] == "fills" and not row.get("price_estimated")
-
-
-def test_close_that_never_arrived_is_resent_once_after_the_grace(tmp_path, clock):
-    tr, ex, sink, a, b = two(tmp_path, clock)
-    time_out(a)
-    unread(ex, executed=False)
-    n = len(ex.calls)
-    manage(tr, clock, 4, gap=5)
-    assert len(markets(ex, n)) == 1 and ex.live() == pytest.approx(1.125) and len(ex.stops()) == 2
-    manage(tr, clock, 8, gap=5)
-    assert markets(ex, n) == ["0.625", "0.625"] and ex.live() == pytest.approx(0.5)
-    assert list(tr.store.positions.values()) == [b] and not tr.store.ledger[0].get("price_estimated")
-
-
-def test_close_waits_while_the_position_query_fails(tmp_path, clock):
-    tr, ex, sink, a, b = two(tmp_path, clock)
-    time_out(a)
-    unread(ex, hide=True)
-    first = ex.fault
-    ex.fault = lambda m, p, q: err(-1000, "x", 503) if p.endswith("/positionRisk") else first(m, p, q)
-    n = len(ex.calls)
-    manage(tr, clock, 20, gap=10)
-    assert len(markets(ex, n)) == 1 and a["pending_close"] and a["remaining"] == pytest.approx(0.625)
-    ex.fault = first
-    manage(tr, clock, 2)
-    assert len(markets(ex, n)) == 1 and ex.live() == pytest.approx(0.5) and list(tr.store.positions.values()) == [b]
-
-
-def test_old_state_without_the_time_is_resent_like_before(tmp_path, clock):
-    tr, ex, sink, a, b = two(tmp_path, clock)
-    time_out(a)
-    a["pending_close"] = f"{a['tag']}z"
-    n = len(ex.calls)
-    manage(tr, clock, 1, gap=1)
-    assert markets(ex, n) == ["0.625"] and list(tr.store.positions.values()) == [b]
-
-
-@pytest.mark.parametrize("executed", [True, False])
-def test_two_unknown_closes_do_not_wait_for_each_other(tmp_path, clock, executed):
-    tr, ex, sink, a, b = two(tmp_path, clock)
-    time_out(a), time_out(b)
-    unread(ex, executed=executed, hide=True, n=2)
-    n = len(ex.calls)
-    manage(tr, clock, 25, gap=5)
-    assert ex.live() == 0 and not tr.store.positions and not ex.stops() and len(markets(ex, n)) == (2 if executed else 4)
-
-
-def test_only_one_of_two_unknown_closes_executed_is_not_guessed(tmp_path, clock):
-    tr, ex, sink, a, b = two(tmp_path, clock)
-    time_out(a), time_out(b)
-    unread(ex, hide=True, n=2)
-    real, seen = ex.fault, []
-
-    def f(m, path, q):
-        r = real(m, path, q)
-        if isinstance(r, Lost):
-            seen.append(1)
-            return r if len(seen) == 1 else reply(200, "")
-        return r
-    ex.fault = f
-    n = len(ex.calls)
-    manage(tr, clock, 25, gap=5)
-    assert len(markets(ex, n)) == 2 and ex.live() == pytest.approx(0.5) and len(ex.stops()) == 2 and tr.store.positions
-
-
-def test_take_profit_filled_while_the_close_is_unknown(tmp_path, clock):
-    """移止損時的市價平倉結果不明（沒有成交），等待期間 TP2 成交：不能當成平倉成交了，也不能多平。"""
-    tr, ex, sink, a, b = two(tmp_path, clock)
-    unread(ex, executed=False)
-    ex.trigger(ex.algo[a["tp_ids"][0]])
-    ex.px["XUSDT"] = 99.0                                 # 保本止損掛不上（-2021）→ 市價平倉
-    manage(tr, clock, 1)
-    assert a.get("pending_close")
-    ex.trigger(ex.algo[a["tp_ids"][1]])
-    manage(tr, clock, 12, gap=5)
-    assert ex.live() == pytest.approx(0.5) and list(tr.store.positions.values()) == [b]
-    assert not tr.store.ledger[0].get("price_estimated")
-
-
-@pytest.mark.parametrize("executed", [True, False])
-def test_stop_fires_while_the_close_is_unknown(tmp_path, clock, executed):
-    tr, ex, sink, a, b = two(tmp_path, clock)
-    time_out(a)
-    unread(ex, executed=executed, hide=True)
-    n = len(ex.calls)
-    manage(tr, clock, 1)
-    ex.trigger(ex.algo[a["stop_id"]])
-    manage(tr, clock, 15, gap=5)
-    assert len(markets(ex, n)) == 1 and len(tr.store.ledger) == (1 if ex.live() else 2)
-    assert sum(p["remaining"] for p in tr.store.positions.values()) == pytest.approx(ex.live()) and protected(ex)
-
-
-def test_naked_position_gets_its_stop_back_while_waiting(tmp_path, clock):
-    """進場後止損被拒、市價平倉又結果不明（沒有成交）：等的時候先把止損掛回去。"""
-    tr, ex, sink = setup(tmp_path, clock)
-    unread(ex, executed=False)
-    real, bad = ex.fault, [1]
-
-    def f(m, path, q):
-        if m == "POST" and path.endswith("/order") and q["side"] == "BUY":
-            return None
-        if m == "POST" and path.endswith("/algoOrder") and bad:
-            bad.pop()
-            return err(-4131)
-        return real(m, path, q)
-    ex.fault = f
-    tr.try_open(signal())
-    assert ex.live() and not ex.stops()
-    manage(tr, clock, 1, gap=5)
-    assert protected(ex) and len(ex.stops()) == 1
-    manage(tr, clock, 12, gap=5)
-    assert len(ex.stops()) == 1 and protected(ex) and ex.live() == pytest.approx(0.625)
-
-
-# ---------- 1. 止盈 ----------
-@pytest.mark.parametrize("executed,hide", [(True, False), (True, True), (False, False)])
-def test_market_take_profit_with_an_unreadable_reply(tmp_path, clock, executed, hide):
-    tr, ex, sink, a, b = two(tmp_path, clock)
-    ex.algo[a["tp_ids"][0]]["algoStatus"] = "CANCELED"
+    ex.algo[a["tp_ids"][0]]["algoStatus"] = "CANCELED"    # TP1 不見了、價格已越過：市價平那一份
     ex.px["XUSDT"] = 104.5
-    unread(ex, executed=executed, lag=20, hide=hide)
+    ex.not_indexed = lag
+    ex.fault = once("POST", "/order", Lost(reply(200, "")))
     n = len(ex.calls)
-    manage(tr, clock, 4, gap=5)
-    assert len(markets(ex, n)) == 1
-    manage(tr, clock, 10, gap=5)
-    assert len(markets(ex, n)) == (1 if executed else 2)
-    assert a["tps_hit"] == 1 and a["remaining"] == pytest.approx(0.469) and ex.live() == pytest.approx(0.969)
+    manage(tr, clock, 13, gap=5)
+    assert markets(ex, n) == ["0.156"] and ex.live() == pytest.approx(0.969)
+    assert a["tps_hit"] == 1 and a["remaining"] == pytest.approx(0.469) and b["remaining"] == pytest.approx(0.5)
     assert protected(ex)
 
 
-def tp_orders(ex, pos):
-    return [o for o in ex.orders.values() if o["status"] == "NEW" and o["side"] == "SELL" and pos["tag"] in o["clientOrderId"]
-            and float(o["price"]) == pos["tps"][0]]
-
-
 @pytest.mark.parametrize("executed", [True, False])
-@pytest.mark.parametrize("hide", [True, False])
-def test_limit_take_profit_with_an_unreadable_reply_is_placed_once(tmp_path, clock, executed, hide):
+def test_unreadable_entry_market_order_is_still_unknown_and_not_resent(tmp_path, clock, executed):
+    """對照：平倉的例外不能套到進場的市價單。"""
     tr, ex, sink = setup(tmp_path, clock)
-    tr.cfg.maker_tp = tr.broker.cfg.maker_tp = True
-    unread(ex, executed=executed, lag=20, hide=hide, kind="LIMIT")
+    ex.not_indexed = 20
+    ex.fault = once("POST", "/order", Lost(reply(200, "")) if executed else reply(200, ""))
     tr.try_open(signal())
-    (pos,) = tr.store.positions.values()
-    for _ in range(12):
-        manage(tr, clock, 1, gap=5)
-        assert len(tp_orders(ex, pos)) <= 1
-    (o,) = tp_orders(ex, pos)
-    assert pos["tp_ids"][0] == o["orderId"] and not pos.get("tp_try")
-
-
-def test_exit_waits_for_an_unknown_take_profit(tmp_path, clock):
-    """止盈掛上了但還查不到時剛好要平倉：不能結案而留下沒人管的止盈。"""
-    tr, ex, sink = setup(tmp_path, clock)
-    tr.cfg.maker_tp = tr.broker.cfg.maker_tp = True
-    unread(ex, lag=20, kind="LIMIT")
-    tr.try_open(signal())
-    (pos,) = tr.store.positions.values()
-    time_out(pos)
+    assert tr.store.entering and not tr.store.positions and any("結果不明" in m for m in sink)
     manage(tr, clock, 12, gap=5)
-    assert not tr.store.positions and ex.live() == 0 and not ex.stops()
-    assert not [o for o in ex.orders.values() if o["status"] == "NEW"]
+    assert markets(ex) == ["0.625"] and not tr.store.entering
+    assert len(tr.store.positions) == (1 if executed else 0) and protected(ex)
 
 
 # ---------- 2. 最小下單量變大 ----------
@@ -386,6 +220,16 @@ def test_finished_trade_in_a_backup_is_not_revived(tmp_path, clock, sibling):
     assert not tr.store.entering and not tr.store.positions and not tr.store.ledger
     assert ex.live() == live and [o["algoId"] for o in ex.stops()] == stops
     assert sum("不接手" in m for m in sink) == 1
+    assert any("沒有任何記錄對得上" in m and "可能沒有止損" in m for m in sink) == sibling
+
+
+def test_unexplained_quantity_in_a_backup_is_reported_plainly(tmp_path, clock):
+    """成交後、掛止損前就停掉，又從備份還原：不接手，但推播要說清楚有多少倉位沒人管、可能沒有止損。"""
+    tr, ex, sink = restored(tmp_path, clock, lambda tr, ex: ex.algo.clear())
+    manage(tr, clock, 3)
+    assert not [c for c in ex.calls if c[1] in ("POST", "DELETE")] and not tr.store.entering
+    (m,) = [m for m in sink if "不接手" in m]
+    assert "有 0.625 沒有任何記錄對得上" in m and "可能沒有止損" in m and "人工核對" in m
 
 
 def test_open_trade_in_a_backup_is_still_adopted(tmp_path, clock):

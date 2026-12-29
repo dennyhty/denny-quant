@@ -788,7 +788,7 @@ def test_unreadable_200_on_the_chase_order_is_not_resent(tmp_path, clock, execut
 
 
 def test_503_on_market_order_still_resends_a_close_but_unreadable_200_does_not(clock):
-    """平倉的市價單：503 又查無此單會重送（原本的行為不變）；200 但讀不出來就不重送，交給上層之後再查。"""
+    """平倉的市價單：503 又查無此單會重送（原本的行為不變）；200 但讀不出來就不重送，原樣交給上層當作已成交。"""
     for fault, posts in ((reply(503, ""), 2), (reply(200, ""), 1)):
         ex = FakeBinance(clock)
         ex.pos[LONG_KEY] = 1.0
