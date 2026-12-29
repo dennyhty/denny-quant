@@ -43,6 +43,17 @@ def live_groups(groups: dict, strategies: dict) -> dict:
     return {k: v for k, v in groups.items() if k.split("|")[0] in strategies and k.split("|")[1] == "crypto"}
 
 
+# 以前在網站上跑過、現在不做的觀察組；它們的跟單紀錄已存檔，不再部署
+OLD_OBSERVATION = {"smc_sweep", "smc_sweep_2h", "oi_build", "oi_build_2h", "breakout_momentum"}
+
+
+def live_rows(ledger: list[dict]) -> list[dict]:
+    """跟單紀錄拿掉舊的觀察組、美股、商品紀錄（2026-12-29 Denny 同意清掉），其餘原樣保留。
+    拿掉的存檔在 docs/archive/site_ledger_observation_groups_20261229.json。
+    用固定名單而不是「這次跑的策略」：少帶一個 --strategies 不能把那個策略的紀錄洗掉。"""
+    return [e for e in ledger if e.get("strategy") not in OLD_OBSERVATION and e.get("market", "crypto") == "crypto"]
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="產生訊號網頁的靜態資料")
     p.add_argument("--out", default="site")
@@ -87,6 +98,7 @@ def main() -> int:
               file=sys.stderr)
     symbols = universe(coins=top["coins"])
     engine = Engine([signals.get(n) for n in args.strategies], symbols, args.intervals, args.keep_days, state_dir=data)
+    previous = live_rows(previous)
     engine.previous = {s["id"]: s for s in prev_state.get("signals", []) if "id" in s}
     engine.blocked = dict(prev_state.get("blocked") or {})
     engine.scanned = dict(prev_state.get("scanned") or {})
