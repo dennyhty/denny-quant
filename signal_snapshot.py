@@ -38,6 +38,11 @@ def write_json(path: Path, obj) -> None:
     path.write_text(json.dumps(_sanitize(obj), ensure_ascii=False, separators=(",", ":"), allow_nan=False))
 
 
+def live_groups(groups: dict, strategies: dict) -> dict:
+    """只留「實盤策略|crypto|週期」的跟單統計；其他（觀察組、美股、商品）不放上網站。"""
+    return {k: v for k, v in groups.items() if k.split("|")[0] in strategies and k.split("|")[1] == "crypto"}
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="產生訊號網頁的靜態資料")
     p.add_argument("--out", default="site")
@@ -117,6 +122,9 @@ def main() -> int:
                              engine.fee)
     write_json(data / "ledger.json", book)
     state["ledger"] = ledger_mod.summary(book)
+    # 網站只放實盤策略在幣安加密貨幣上的東西（Denny 2026-12-27）：舊的 Pionex / 美股 / 商品 / 觀察組統計不部署
+    state["ledger"]["groups"] = live_groups(state["ledger"]["groups"], state["strategies"])
+    state["stats"] = {}
     write_json(data / "state.json", state)
 
     pairs = {(s["symbol"], s["interval"], s["strategy"]) for s in state["signals"]}
