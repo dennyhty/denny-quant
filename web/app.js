@@ -221,7 +221,7 @@ function renderStats() {
   $("stats").innerHTML = `<div class="sum-row">
       <div><span class="muted">實盤規則回測 · ${name}</span>${bt ? `<b>${bt.trades.toLocaleString()} 筆 · 勝率 ${(bt.win_rate * 100).toFixed(0)}% · 每筆 ${fmtR(bt.avg_r)}</b>
         <span class="muted">${bt.start.slice(0, 7)} ~ ${bt.end.slice(0, 7)}，最大回撤 ${bt.max_dd_pct.toFixed(0)}%（每筆風險 0.3%）</span>` : "<b>—</b>"}</div>
-      <div><span class="muted">網站訊號紀錄${since ? `（${fmtTime(since, false).slice(0, 10)} 起）` : ""}</span>
+      <div><span class="muted">網站訊號照規則跟單・不是實盤${since ? `（${fmtTime(since, false).slice(0, 10)} 起）` : ""}</span>
         <b>${lg.trades} 筆${lg.trades ? ` · 勝率 ${(lg.wins / lg.trades * 100).toFixed(0)}% · 每筆 ${fmtR(lg.sum_r / lg.trades)}` : ""}</b>
         <span class="muted">持倉中 ${lg.open} 筆</span></div>
     </div>
@@ -656,7 +656,7 @@ function handleNotifications() {
   const notes = liveNotes();
   const seen = lastSeen();
   const unread = notes.filter((n) => !n.initial && n.created > seen).length;
-  $("badge").textContent = unread;
+  $("badge").textContent = unread > 99 ? "99+" : unread;
   $("badge").classList.toggle("hidden", unread === 0);
   if (notified === null) { notified = new Set(notes.map((n) => n.id)); return; }
   for (const n of notes) {

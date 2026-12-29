@@ -214,12 +214,14 @@
 
   function openTable(open) {
     if (!open.length) return `<p class="muted">沒有持倉。</p>`;
+    // 手機只看得到前幾欄：浮動和已到的止盈最常看，排在進場價、止損價前面
     const rows = [...open].sort((a, b) => (b.opened || 0) - (a.opened || 0)).map((p) => `<tr>
       <td><b>${h(coin(p.symbol))}</b> <span class="chip">${h(p.interval)}</span>${stratChip(p)}</td><td>${sideTag(p.side)}</td>
-      <td class="num">${p.pending ? "掛單 " : ""}${px(p.entry)}</td><td class="num">${px(p.stop)}</td>
+      <td class="num ${cls(p.r_est)}">${p.pending ? `<span class="muted">掛單中</span>` : sgn(p.r_est, 2, "R")}</td>
       <td>${p.tps_hit ? `TP${p.tps_hit}` : "—"}</td>
-      <td class="num ${cls(p.r_est)}">${sgn(p.r_est, 2, "R")}</td><td class="muted">${p.opened ? tw(p.opened) : ""}</td></tr>`).join("");
-    return `<div class="tbl"><table><thead><tr><th>幣</th><th>方向</th><th>進場</th><th>止損</th><th>已到</th><th>浮動</th><th>開倉</th></tr></thead>
+      <td class="num">${px(p.entry)}</td><td class="num">${px(p.stop)}</td>
+      <td class="muted">${p.opened ? tw(p.opened) : ""}</td></tr>`).join("");
+    return `<div class="tbl"><table><thead><tr><th>幣</th><th>方向</th><th class="num">浮動</th><th>已到</th><th class="num">進場</th><th class="num">止損</th><th>開倉</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
   }
 
