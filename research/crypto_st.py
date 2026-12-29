@@ -410,7 +410,7 @@ def controls(name: str, tr: pd.DataFrame, seed: int) -> list[pd.DataFrame]:
                          "risk": d["risk"], "stop": d["stop"]})
     one, two = base.copy(), base.copy()
     if name[0] == "D":
-        sh = rng.choice(np.r_[-12:0, 1:13], len(d)) * HOUR * STEP
+        sh = rng.integers(1, 13, len(d)) * HOUR * STEP  # 只往後挪：往前挪會買在新高之前，等於偷看
         one["t_in"] += sh
         one["t_out"] += sh
     else:
