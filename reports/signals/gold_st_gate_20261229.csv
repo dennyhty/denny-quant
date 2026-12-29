@@ -1,0 +1,13 @@
+組,結論,家族p,沒過,略過
+S1,FAIL 未通過：家族 p 值、前後兩半 > 0、滑價加倍後 > 0、參數高原、拿掉前 5 大幣後 > 0、拿掉最好的一年後 > 0、拿掉最好的 5 個出場日後 > 0,1.0,"family_p,halves,double_slippage,plateau,robust_drop_coins,robust_drop_year,robust_drop_days",
+S2,FAIL 未通過：家族 p 值、前後兩半 > 0、平均贏過每個對照、滑價加倍後 > 0、參數高原、拿掉前 5 大幣後 > 0、拿掉最好的一年後 > 0、拿掉最好的 5 個出場日後 > 0,1.0,"family_p,halves,beats_control,double_slippage,plateau,robust_drop_coins,robust_drop_year,robust_drop_days",
+M1,FAIL 未通過：家族 p 值、前後兩半 > 0、平均贏過每個對照、滑價加倍後 > 0、參數高原、拿掉前 5 大幣後 > 0、拿掉最好的一年後 > 0、拿掉最好的 5 個出場日後 > 0,1.0,"family_p,halves,beats_control,double_slippage,plateau,robust_drop_coins,robust_drop_year,robust_drop_days",
+M2,FAIL 未通過：家族 p 值、參數高原、拿掉前 5 大幣後 > 0、拿掉最好的 5 個出場日後 > 0,0.6885644417780757,"family_p,plateau,robust_drop_coins,robust_drop_days",
+M3,FAIL 未通過：家族 p 值、拿掉前 5 大幣後 > 0,0.5801709914504274,"family_p,robust_drop_coins",
+B1,FAIL 未通過：家族 p 值、前後兩半 > 0、平均贏過每個對照、滑價加倍後 > 0、參數高原、拿掉前 5 大幣後 > 0、拿掉最好的一年後 > 0、拿掉最好的 5 個出場日後 > 0,1.0,"family_p,halves,beats_control,double_slippage,plateau,robust_drop_coins,robust_drop_year,robust_drop_days",
+B2,FAIL 未通過：家族 p 值、前後兩半 > 0、平均贏過每個對照、滑價加倍後 > 0、參數高原、拿掉前 5 大幣後 > 0、拿掉最好的一年後 > 0、拿掉最好的 5 個出場日後 > 0,1.0,"family_p,halves,beats_control,double_slippage,plateau,robust_drop_coins,robust_drop_year,robust_drop_days",
+T1,FAIL 未通過：家族 p 值、前後兩半 > 0、平均贏過每個對照、滑價加倍後 > 0、參數高原、拿掉前 5 大幣後 > 0、拿掉最好的一年後 > 0、拿掉最好的 5 個出場日後 > 0,1.0,"family_p,halves,beats_control,double_slippage,plateau,robust_drop_coins,robust_drop_year,robust_drop_days",
+W1,FAIL 未通過：家族 p 值、前後兩半 > 0、平均贏過每個對照、滑價加倍後 > 0、參數高原、拿掉前 5 大幣後 > 0、拿掉最好的一年後 > 0、拿掉最好的 5 個出場日後 > 0,1.0,"family_p,halves,beats_control,double_slippage,plateau,robust_drop_coins,robust_drop_year,robust_drop_days",
+W2,FAIL 未通過：家族 p 值、前後兩半 > 0、平均贏過每個對照、滑價加倍後 > 0、參數高原、拿掉前 5 大幣後 > 0、拿掉最好的一年後 > 0、拿掉最好的 5 個出場日後 > 0,1.0,"family_p,halves,beats_control,double_slippage,plateau,robust_drop_coins,robust_drop_year,robust_drop_days",
+P1,FAIL 未通過：獨立事件群、家族 p 值、前後兩半 > 0、平均贏過每個對照、滑價加倍後 > 0、參數高原、拿掉前 5 大幣後 > 0、拿掉最好的一年後 > 0、拿掉最好的 5 個出場日後 > 0,1.0,"n_clusters,family_p,halves,beats_control,double_slippage,plateau,robust_drop_coins,robust_drop_year,robust_drop_days",
+P2,FAIL 未通過：獨立事件群、家族 p 值、前後兩半 > 0、平均贏過每個對照、滑價加倍後 > 0、參數高原、拿掉前 5 大幣後 > 0、拿掉最好的一年後 > 0、拿掉最好的 5 個出場日後 > 0,1.0,"n_clusters,family_p,halves,beats_control,double_slippage,plateau,robust_drop_coins,robust_drop_year,robust_drop_days",
