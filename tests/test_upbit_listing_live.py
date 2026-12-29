@@ -418,3 +418,21 @@ def test_market_whose_candles_always_fail_is_dropped_after_a_day(tmp_path, monke
     up.markets.discard("AAA")
     at(tr, clock, T0 + ub.DAY + 120_000)
     assert tr._upbit_out.since is None
+
+
+def test_crash_right_after_the_entry_order_is_adopted_after_restart_without_a_second_entry(tmp_path):
+    """Upbit 事件不會重掃補回來：進場單送出後程式被關掉，重開後靠「進場中」紀錄接手，補上止損，不會再買一次。"""
+    import sys
+    sys.path.insert(0, "tests")
+    from test_stress_entry import SKEY, Crash, restart, start, wrong
+    sig = ub.signal("XUSDT", 100.0, T0, ENTRY + 7 * 86_400_000)
+    ex, tr, _ = start(tmp_path, maker=False, plan={"stop": ["crash"]}, sig=False)
+    with pytest.raises(Crash):
+        tr.try_open(sig)
+    qty = ex.pos[SKEY]
+    tr2 = restart(tr, ex)
+    tr2._resolve_entering()
+    for _ in range(4):
+        tr2.step_manage(pd.Timestamp(ENTRY / 1000, unit="s", tz="UTC"))
+    assert ex.pos[SKEY] == pytest.approx(qty) and len(tr2.store.positions) == 1 and wrong(tr2, ex, SKEY) == []
+    assert next(iter(tr2.store.positions.values()))["strategy"] == "upbit_listing"
