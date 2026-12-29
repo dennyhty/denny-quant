@@ -9,15 +9,17 @@ T0 = 1_735_689_600_000  # 2025-01-01 00:00 UTC
 
 
 def bars(n=288 * 120, seed=1, cut=None):
-    rng = np.random.default_rng(seed)
-    vol = 0.002 * np.where(rng.random(n) < 0.01, 8, 1)
-    c = 100 * np.exp(np.cumsum(rng.normal(0, vol)))
+    """cut 之後換成另一條隨機走勢；cut 以前逐根相同。"""
+    rng, alt = np.random.default_rng(seed), np.random.default_rng(seed + 1)
+    future = np.arange(n) >= (n if cut is None else cut)
+    mix = lambda f: np.where(future, f(alt), f(rng))
+    vol = 0.002 * np.where(mix(lambda r: r.random(n)) < 0.01, 8, 1)
+    c = 100 * np.exp(np.cumsum(mix(lambda r: r.normal(0, 1, n)) * vol))
     o = np.r_[100, c[:-1]]
     h, l = np.maximum(o, c) * 1.0005, np.minimum(o, c) * 0.9995
-    q = rng.lognormal(10, 1, n) * np.where(rng.random(n) < 0.02, 30, 1)
-    b, p = q * rng.random(n), rng.normal(0, 5e-4, n)
-    a = [T0 + np.arange(n) * m.STEP, o, h, l, c, q, b, p]
-    return m.Bars(*(x[:cut] for x in a))
+    q = mix(lambda r: r.lognormal(10, 1, n)) * np.where(mix(lambda r: r.random(n)) < 0.02, 30, 1)
+    b, p = q * mix(lambda r: r.random(n)), mix(lambda r: r.normal(0, 5e-4, n))
+    return m.Bars(T0 + np.arange(n) * m.STEP, o, h, l, c, q, b, p)
 
 
 def flat(o, h, l):
@@ -64,20 +66,32 @@ def test_atr_known_only_after_hour_closes():
 
 @pytest.mark.parametrize("name", ["orb_us", "orb_utc", "noise", "us_hour", "night", "shock", "premium", "xsec"])
 def test_no_lookahead(name):
-    """砍掉未來資料後，砍點以前的進場訊號必須一模一樣。"""
+    """換掉未來的走勢後，換點以前（含換點那根開盤）的進場訊號必須一模一樣。"""
     def sig(b):
         btc = pd.Series(0.0, index=b.t)
         d = {"orb_us": lambda: m.orb("X", b, True).query("side != 0"), "orb_utc": lambda: m.orb("X", b, False).query("side != 0"),
              "noise": lambda: m.noise("X", b, 0.8), "us_hour": lambda: m.us_hour("X", b, 0.5), "night": lambda: m.overnight("X", b, 5),
              "shock": lambda: m.shock("X", b, btc, 1.5, True), "premium": lambda: m.premium("X", b, 3),
-             "xsec": lambda: m.xsec_rows("X", b).assign(side=lambda x: np.sign(x["ret"]))}[name]()
+             "xsec": lambda: m.xsec_rows("X", b).assign(side=lambda x: x["ret"], risk=lambda x: x["imb"])}[name]()
         return d[["t_in", "side", "risk"]].astype(float).reset_index(drop=True)
-    cut = 288 * 100 + 131
-    full, part = sig(bars()), sig(bars(cut=cut))
-    lim = T0 + (cut - 288 * 4) * m.STEP
-    full, part = full[full["t_in"] < lim], part[part["t_in"] < lim]
-    assert len(full) >= 3
-    pd.testing.assert_frame_equal(full, part)
+    full, n = sig(bars()), 0
+    at = ((full["t_in"] - T0) // m.STEP).astype(int)
+    at = at[(at > 288 * 20) & (at < 288 * 118)]
+    # 換點放在真實訊號的進場那根，只偷看一根也抓得到；再加幾個隨機點
+    for cut in [*at.iloc[:: max(1, len(at) // 20)], *np.random.default_rng(0).integers(288 * 30, 288 * 118, 5)]:
+        lim = T0 + cut * m.STEP
+        a, b = (x[x["t_in"] <= lim].reset_index(drop=True) for x in (full, sig(bars(cut=cut))))
+        pd.testing.assert_frame_equal(a, b)
+        n = max(n, len(a))
+    assert n >= 3
+
+
+def test_hourly_uses_only_the_hour_just_closed():
+    b, k = bars(), 288 * 50
+    i, r, q = m.hourly(b)
+    j = int(np.flatnonzero(i == k)[0])
+    assert r[j] == pytest.approx(b.c[k - 1] / b.c[k - 13] - 1)
+    assert q[j] == pytest.approx(b.q[k - 12:k].sum())
 
 
 def test_xsec_sides_are_reversal():
