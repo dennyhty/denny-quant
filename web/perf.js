@@ -9,11 +9,14 @@
   const h = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const num = (x, d = 2) => (x == null || !isFinite(x) ? "—" : Number(x).toFixed(d));
   const sgn = (x, d = 2, unit = "") => (x == null || !isFinite(x) ? "—" : `${x >= 0 ? "+" : ""}${Number(x).toFixed(d)}${unit}`);
+  /** 價格：6 位有效數字（止損是算出來的，原樣印會像 1544.267367）。 */
+  const px = (x) => (x == null || !isFinite(x) ? "—" : String(Number(Number(x).toPrecision(6))));
   const pctOf = (x, d = 1) => (x == null ? "—" : `${(x * 100).toFixed(d)}%`);
   const cls = (x) => (x == null ? "" : x > 0 ? "up" : x < 0 ? "down" : "");
-  const tw = (ms) => new Intl.DateTimeFormat("zh-TW", { timeZone: "Asia/Taipei", month: "2-digit", day: "2-digit",
+  const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Taipei";   // 依瀏覽器時區
+  const tw = (ms) => new Intl.DateTimeFormat("zh-TW", { timeZone: TZ, month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
-  const twDate = (ms) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Taipei" }).format(new Date(ms));
+  const twDate = (ms) => new Intl.DateTimeFormat("sv-SE", { timeZone: TZ }).format(new Date(ms));
   const coin = (sym) => String(sym).replace(/USDT$/, "");
   const sideTag = (s) => `<span class="side ${s}">${s === "LONG" ? "做多" : "做空"}</span>`;
   const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
@@ -146,7 +149,17 @@
     const st = traderStats(ledger);
     const open = b.positions || [];
     const openR = open.reduce((a, p) => a + (p.r_est || 0), 0);
-    const ref = bt && bt.books ? bt.books["4H+2H"].metrics : null;
+    // 各策略分開和自己的回測比：全部混在一起和維加斯回測比會誤導（日線吞沒、新幣做空、下架做空的回測數字都不一樣）
+    const refOf = (d, k) => (d && d.books && d.books[k] ? d.books[k].metrics : null);
+    const STRATS = [["vegas_trend", "維加斯 2H + 4H", refOf(bt, "4H+2H"), "#perf/bt"], ["engulf_1d", "日線吞沒", refOf(bt2, "1D"), "#perf/bt-engulf"],
+      ["new_listing", "新幣做空", refOf(bt3, "new_listing"), "#perf/bt-new"], ["delist_short", "下架做空", refOf(bt4, "delist_short"), "#perf/bt-delist"]];
+    const of = (list, name) => list.filter((x) => (x.strategy || "vegas_trend") === name);
+    const stratRows = STRATS.map(([name, title, ref, link]) => {
+      const s2 = traderStats(of(ledger, name)), held = of(open, name);
+      return `<tr><td><a href="${link}">${h(title)}</a></td><td class="num">${s2.n}</td><td class="num">${s2.n ? pctOf(s2.win, 0) : "—"}</td>
+        <td class="num ${s2.n ? cls(s2.avg) : ""}">${s2.n ? sgn(s2.avg, 3, "R") : "—"}</td><td class="num hide-sm ${s2.n ? cls(s2.total) : ""}">${s2.n ? sgn(s2.total, 2, "R") : "—"}</td>
+        <td class="num">${held.length}</td><td class="num muted hide-sm">${ref ? pctOf(ref.win_rate, 0) : "—"}</td><td class="num muted">${ref ? sgn(ref.avg_r, 3, "R") : "—"}</td></tr>`;
+    }).join("");
     const lastScan = Math.max(0, ...Object.values(b.processed || {}));
     const stale = Date.now() - (b.updated || 0) > 3 * 3600e3;
     // 心跳：和 feed 產生的時間比（網站資料每 15 分鐘才更新，和現在比一定過期）；超過 10 分鐘或程式回報有問題就警示
@@ -157,19 +170,23 @@
       <div class="panel">
         <div class="row-between"><h3>幣安${MODE_LABEL[mode]}</h3>
           <span class="chip ${stale ? "warn-chip" : ""}">${stale ? "紀錄超過 3 小時沒更新" : "運作中"}${b.paused ? "・已暫停開新倉" : ""}</span></div>
-        <p class="muted">紀錄更新 ${b.updated ? tw(b.updated) : "—"}・最後掃描的 K 線收盤 ${lastScan ? tw(lastScan) : "—"}（台北時間）${hbText ? "・" + hbText : ""}</p>
+        <p class="muted">紀錄更新 ${b.updated ? tw(b.updated) : "—"}・最後掃描的 K 線收盤 ${lastScan ? tw(lastScan) : "—"}（你的時區）${hbText ? "・" + hbText : ""}</p>
         ${tiles([
           ["已平倉", `${st.n} 筆`],
-          ["勝率", pctOf(st.win), "", ref ? `回測 ${pctOf(ref.win_rate, 0)}` : ""],
-          ["平均每筆", sgn(st.avg, 3, "R"), cls(st.avg), ref ? `回測 ${sgn(ref.avg_r, 3, "R")}` : ""],
+          ["勝率", pctOf(st.win)],
+          ["平均每筆", sgn(st.avg, 3, "R"), cls(st.avg)],
           ["累計", sgn(st.total, 2, "R"), cls(st.total)],
-          ["獲利因子", num(st.pf), "", ref ? `回測 ${num(ref.profit_factor)}` : ""],
+          ["獲利因子", num(st.pf)],
           ["最大回撤", sgn(st.dd, 2, "R"), cls(st.dd)],
           ["持倉", `${open.length} 張`],
           ["持倉浮動（估）", sgn(openR, 2, "R"), cls(openR)],
         ])}
         ${st.n < 30 ? `<p class="warn">只有 ${st.n} 筆，勝率和平均 R 的誤差很大（100 筆時平均 R 的誤差約 ±0.15R），先看有沒有照規則執行，不要急著和回測比高低。</p>` : ""}
       </div>
+      <div class="panel"><h3>各策略：實盤對回測</h3>
+        <div class="tbl"><table><thead><tr><th>策略</th><th class="num">已平倉</th><th class="num">勝率</th><th class="num">每筆</th><th class="num hide-sm">累計</th>
+          <th class="num">持倉</th><th class="num hide-sm">回測勝率</th><th class="num">回測每筆</th></tr></thead><tbody>${stratRows}</tbody></table></div>
+        <p class="muted">上面的總計是所有策略合在一起。每個策略的筆數都還少，和回測差一些是正常的；點策略名稱看它的回測。</p></div>
       <div class="panel"><h3>累計 R（已平倉）</h3><div id="tr-curve" class="chart-box"></div>
         ${ledger.length ? "" : `<p class="muted">還沒有平倉的單。</p>`}</div>
       <div class="panel"><h3>目前持倉</h3>${openTable(open)}</div>
@@ -198,12 +215,14 @@
 
   function openTable(open) {
     if (!open.length) return `<p class="muted">沒有持倉。</p>`;
+    // 手機只看得到前幾欄：浮動和已到的止盈最常看，排在進場價、止損價前面
     const rows = [...open].sort((a, b) => (b.opened || 0) - (a.opened || 0)).map((p) => `<tr>
       <td><b>${h(coin(p.symbol))}</b> <span class="chip">${h(p.interval)}</span>${stratChip(p)}</td><td>${sideTag(p.side)}</td>
-      <td class="num">${p.pending ? "掛單 " : ""}${num(p.entry, 6).replace(/\.?0+$/, "")}</td><td class="num">${num(p.stop, 6).replace(/\.?0+$/, "")}</td>
+      <td class="num ${cls(p.r_est)}">${p.pending ? `<span class="muted">掛單中</span>` : sgn(p.r_est, 2, "R")}</td>
       <td>${p.tps_hit ? `TP${p.tps_hit}` : "—"}</td>
-      <td class="num ${cls(p.r_est)}">${sgn(p.r_est, 2, "R")}</td><td class="muted">${p.opened ? tw(p.opened) : ""}</td></tr>`).join("");
-    return `<div class="tbl"><table><thead><tr><th>幣</th><th>方向</th><th>進場</th><th>止損</th><th>已到</th><th>浮動</th><th>開倉</th></tr></thead>
+      <td class="num">${px(p.entry)}</td><td class="num">${px(p.stop)}</td>
+      <td class="muted">${p.opened ? tw(p.opened) : ""}</td></tr>`).join("");
+    return `<div class="tbl"><table><thead><tr><th>幣</th><th>方向</th><th class="num">浮動</th><th>已到</th><th class="num">進場</th><th class="num">止損</th><th>開倉</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
   }
 

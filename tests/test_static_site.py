@@ -64,3 +64,13 @@ def test_cli_refuses_without_previous_data(tmp_path, monkeypatch, capsys):
         import runpy
         runpy.run_module("denny_quant.static_site", run_name="__main__")
     assert e.value.code == 1
+
+
+def test_live_groups_keeps_only_live_crypto():
+    """網站部署的跟單統計只留實盤策略 × 加密貨幣；觀察組、美股、商品不能跟著上網站。"""
+    import signal_snapshot
+
+    groups = {"vegas_trend|crypto|4H": {"all": {}}, "engulf_1d|crypto|1D": {"all": {}}, "smc_sweep|crypto|4H": {"all": {}},
+              "vegas_trend|stock|2H": {"all": {}}, "oi_build|commodity|4H": {"all": {}}}
+    out = signal_snapshot.live_groups(groups, {"vegas_trend": {}, "engulf_1d": {}})
+    assert set(out) == {"vegas_trend|crypto|4H", "engulf_1d|crypto|1D"}
