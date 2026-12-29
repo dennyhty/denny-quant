@@ -72,6 +72,11 @@ def split(steps: int, portions=(0.25, 0.25, 0.25)) -> list[int]:
     return parts + [steps - sum(parts)]
 
 
+def floor_to(x: float, unit: float) -> float:
+    """往下取到單位的整數倍（浮點誤差以內算剛好）。"""
+    return math.floor(x / unit + 1e-6) * unit
+
+
 def fmt(x: float, unit: float) -> str:
     """依數量 / 價格單位格式化成幣安收的字串。"""
     d = Decimal(str(unit)).normalize()

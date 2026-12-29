@@ -1,6 +1,0 @@
-test_stress_client.py::test_coarser_step_does_not_leave_a_naked_position
-test_stress_client.py::test_coarser_tick_does_not_close_the_runner
-test_stress_client.py::test_new_tick_is_used_for_new_entries
-test_stress_exits.py::test_missing_stop_after_tick_change_does_not_stay_naked
-test_stress_exits.py::test_tick_size_change_does_not_kill_a_winning_trade[LONG-1]
-test_stress_exits.py::test_tick_size_change_does_not_kill_a_winning_trade[SHORT--1]
