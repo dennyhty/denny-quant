@@ -206,20 +206,13 @@ def clean(x):
     return x
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--source", default="binance_ext", choices=["binance", "binance_ext"])
-    ap.add_argument("--out", type=Path, default=Path("web/perf/vegas_backtest.json"))
-    ap.add_argument("--allow-neg-funding-short", action="store_true", help="舊規則：資金費率為負照樣做空")
-    ap.add_argument("--market-neg-funding-max", type=float, default=0.40, help="全市場負費率比例門檻（0 = 不設）")
-    a = ap.parse_args()
-    bk = books(a.source, skip_neg_funding_short=not a.allow_neg_funding_short, market_max=a.market_neg_funding_max)
+def write_site(bk: dict[str, pd.DataFrame], path: Path, meta: dict) -> None:
+    """三個帳本（4H+2H / 4H / 2H）→ 網站用的 JSON 和 summary.json 的維加斯三項（其他策略的摘要保留）。"""
     t0 = min(b["time"].min() for b in bk.values()).floor("D")
     t1 = max(b["exit_t"].max() for b in bk.values()).floor("D")
     days = pd.date_range(t0, t1, freq="D")
     btc = btc_daily(days)
-    out = {"source": a.source, "risk": RISK, "skip_neg_funding_short": not a.allow_neg_funding_short,
-           "market_neg_funding_max": a.market_neg_funding_max, "generated": str(pd.Timestamp.now(tz="UTC").date()),
+    out = {**meta, "risk": RISK, "generated": str(pd.Timestamp.now(tz="UTC").date()),
            "dates": [str(d.date()) for d in days], "books": {}}
     btc_norm = (btc / btc.dropna().iloc[0] - 1) * 100 if btc.notna().any() else btc
     out["btc_pct"] = [None if pd.isna(v) else round(float(v), 1) for v in btc_norm]
@@ -238,15 +231,29 @@ def main() -> None:
         if name == "4H+2H":
             out["books"][name]["by_interval"] = {iv: {k: metrics(g, days).get(k) for k in ("trades", "win_rate", "avg_r", "total_r")}
                                                  for iv, g in tr.groupby("interval")}
-    a.out.parent.mkdir(parents=True, exist_ok=True)
-    a.out.write_text(json.dumps(clean(out), ensure_ascii=False, separators=(",", ":")))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(clean(out), ensure_ascii=False, separators=(",", ":")))
     # 訊號頁上方那一行摘要用的小檔（不用載整份回測）
     keys = ("trades", "win_rate", "avg_r", "profit_factor", "max_dd_pct", "cagr_pct", "simple_per_year_pct", "start", "end")
-    summary = {name: {k: out["books"][name]["metrics"].get(k) for k in keys} for name in BOOKS}
-    a.out.with_name("summary.json").write_text(json.dumps(clean(summary), ensure_ascii=False))
+    sp = path.with_name("summary.json")
+    summary = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else {}  # 保留其他策略（1D、new_listing、delist_short）
+    summary.update({name: {k: out["books"][name]["metrics"].get(k) for k in keys} for name in BOOKS})
+    sp.write_text(json.dumps(clean(summary), ensure_ascii=False))
     m = out["books"]["4H+2H"]["metrics"]
-    print(f"{a.out}：{m['trades']} 筆，每筆 {m['avg_r']:+.3f}R，單利 {m['simple_per_year_pct']:+.1f}%/年，"
+    print(f"{path}：{m['trades']} 筆，每筆 {m['avg_r']:+.3f}R，單利 {m['simple_per_year_pct']:+.1f}%/年，"
           f"CAGR {m['cagr_pct']:+.1f}%，回撤 {m['max_dd_pct']:.1f}%，Sharpe {m['sharpe']:.2f}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--source", default="binance_ext", choices=["binance", "binance_ext"])
+    ap.add_argument("--out", type=Path, default=Path("web/perf/vegas_backtest.json"))
+    ap.add_argument("--allow-neg-funding-short", action="store_true", help="舊規則：資金費率為負照樣做空")
+    ap.add_argument("--market-neg-funding-max", type=float, default=0.40, help="全市場負費率比例門檻（0 = 不設）")
+    a = ap.parse_args()
+    bk = books(a.source, skip_neg_funding_short=not a.allow_neg_funding_short, market_max=a.market_neg_funding_max)
+    write_site(bk, a.out, {"source": a.source, "skip_neg_funding_short": not a.allow_neg_funding_short,
+                           "market_neg_funding_max": a.market_neg_funding_max})
 
 
 if __name__ == "__main__":
