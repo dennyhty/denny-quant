@@ -108,7 +108,7 @@ def build(state_dir: Path) -> dict:
             "positions": [position(p, prices or {}) for p in data.get("positions", {}).values()],
             "skipped": data.get("skipped", {}),  # 沒開單的原因（資金費率、已有持倉、暫停…），網站標在訊號上
             "pool": data.get("pool", []),        # 實盤掃描的幣，不在裡面的訊號網站標「不在實盤幣池」
-            "ledger": [{**{k: x.get(k) for k in ("id", "symbol", "interval", "side", "opened", "closed", "r")},
+            "ledger": [{**{k: x.get(k) for k in ("id", "symbol", "interval", "side", "opened", "closed", "r", "cost")},
                         "strategy": x.get("strategy") or "vegas_trend"}  # 舊紀錄沒有策略欄，都是維加斯
                        for x in data.get("ledger", [])],
         }

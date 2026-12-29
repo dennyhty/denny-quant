@@ -7,6 +7,8 @@ import sys
 
 POS_DROP = ("qty", "risk_usdt", "base_usdt", "pnl_est")
 LEDGER_DROP = ("pnl",)
+# 成本明細（cost）只放以 R 計的欄位，其他一律不留：以後有人在 cost 裡加了 USDT 金額，也不會被公開
+COST_KEEP = ("ideal", "slip_entry", "slip_exit", "fee", "funding", "funding_shared", "entry_maker", "exit_maker", "source")
 
 
 def sanitize(d: dict) -> dict:
@@ -14,6 +16,9 @@ def sanitize(d: dict) -> dict:
     for b in books.values():
         b["positions"] = [{k: v for k, v in p.items() if k not in POS_DROP} for p in b.get("positions", [])]
         b["ledger"] = [{k: v for k, v in x.items() if k not in LEDGER_DROP} for x in b.get("ledger", [])]
+        for x in b["ledger"]:
+            if isinstance(x.get("cost"), dict):
+                x["cost"] = {k: v for k, v in x["cost"].items() if k in COST_KEEP}
     return {**d, "books": books}
 
 

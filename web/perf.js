@@ -193,7 +193,8 @@
       <div class="panel"><h3>累計 R（已平倉）</h3><div id="tr-curve" class="chart-box"></div>
         ${ledger.length ? "" : `<p class="muted">還沒有平倉的單。</p>`}</div>
       <div class="panel"><h3>目前持倉</h3>${openTable(open)}</div>
-      <div class="panel"><h3>最近平倉</h3>${closedTable(ledger.slice(-30).reverse())}</div>`;
+      <div class="panel"><h3>最近平倉</h3>${closedTable(ledger.slice(-30).reverse())}</div>
+      ${costPanel(ledger)}`;
     el.querySelectorAll("[data-mode]").forEach((x) => x.addEventListener("click", () => { mode = x.dataset.mode; store("perf-mode", mode); renderPerf(); }));
     if (ledger.length) {
       const c = lineChart($id("tr-curve"), { height: 200, fmt: (v) => v.toFixed(2) });
@@ -227,6 +228,38 @@
       <td class="muted">${p.opened ? tw(p.opened) : ""}</td></tr>`).join("");
     return `<div class="tbl"><table><thead><tr><th>幣</th><th>方向</th><th class="num">浮動</th><th>已到</th><th class="num">進場</th><th class="num">止損</th><th>開倉</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
+  }
+
+  /** 每筆實盤的成本明細（只用 R）：回測樣子的結果、進場滑價、出場滑價、手續費，加起來等於實際 R；資金費用另列（實際 R 不含它）。
+   *  沒有成本明細的舊單（2026-12-29 之前平倉的）不列。 */
+  const COST_KEYS = ["ideal", "slip_entry", "slip_exit", "fee"];
+  function costPanel(ledger) {
+    const rows = ledger.filter((x) => x.cost);
+    if (!rows.length) {
+      return `<div class="panel"><h3>成本明細（實盤和回測差在哪）</h3>
+        <p class="muted">交易程式更新後平倉的單才有明細；還沒有。</p></div>`;
+    }
+    const sum = (k) => rows.reduce((a, x) => a + (x.cost[k] || 0), 0);
+    const fr = rows.filter((x) => x.cost.funding != null);
+    const fsum = fr.reduce((a, x) => a + x.cost.funding, 0);
+    const n = rows.length;
+    const cell = (v) => (v == null ? `<span class="muted">—</span>` : sgn(v, 3, "R"));
+    const avgRow = `<tr><td><b>平均每筆（${n} 筆）</b></td>${COST_KEYS.map((k) => `<td class="num ${cls(sum(k))}">${sgn(sum(k) / n, 3, "R")}</td>`).join("")}
+      <td class="num ${cls(fsum)}">${fr.length ? sgn(fsum / fr.length, 3, "R") : "—"}</td><td class="num ${cls(sum("ideal") + sum("slip_entry") + sum("slip_exit") + sum("fee"))}">${sgn((sum("ideal") + sum("slip_entry") + sum("slip_exit") + sum("fee")) / n, 3, "R")}</td></tr>`;
+    const body = rows.slice(-30).reverse().map((x) => {
+      const c = x.cost, est = c.source === "estimate";
+      return `<tr><td><b>${h(coin(x.symbol))}</b> <span class="chip">${h(x.interval)}</span>${stratChip(x)}</td>
+        <td class="num hide-sm">${cell(c.ideal)}</td><td class="num">${cell(c.slip_entry)}</td><td class="num">${cell(c.slip_exit)}</td>
+        <td class="num">${cell(c.fee)}${est ? ` <span class="muted" title="沒有成交明細，手續費是估的">估</span>` : ""}</td>
+        <td class="num hide-sm">${c.funding == null ? `<span class="muted" title="${c.funding_shared ? "同一個幣同時有別的單，資金費用分不開" : "查不到"}">${c.funding_shared ? "共用" : "—"}</span>` : sgn(c.funding, 3, "R")}</td>
+        <td class="num ${cls(x.r)}">${sgn(x.r, 2, "R")}</td></tr>`;
+    }).join("");
+    return `<div class="panel"><h3>成本明細（實盤和回測差在哪）</h3>
+      <p class="muted">每一欄都用 R 表示，負的是成本。「理想」是照訊號價進場、照觸發價出場、不計費用的結果（回測的樣子）；
+      理想 + 進場滑價 + 出場滑價 + 手續費 = 實際 R。資金費用另外列，實際 R 不含它（正的是收到）。
+      出場滑價是下限：只有止損量得到（成交價比止損價差多少）；止盈是掛單成交、市價平倉沒有觸發價可比，都算 0。同一個幣同時有別的單時，資金費用分不開，標「共用」。</p>
+      <div class="tbl"><table><thead><tr><th>幣</th><th class="num hide-sm">理想</th><th class="num">進場滑價</th><th class="num">出場滑價</th><th class="num">手續費</th>
+        <th class="num hide-sm">資金費</th><th class="num">實際</th></tr></thead><tbody>${avgRow}${body}</tbody></table></div></div>`;
   }
 
   function closedTable(list) {

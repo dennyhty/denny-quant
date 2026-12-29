@@ -1282,6 +1282,13 @@ class Trader:
                        "pnl_source": pos.get("pnl_source", "estimate")}
                 if "pnl_est" in pos:  # 用成交明細算的，也留著估算值方便對照
                     row["pnl_est"] = pos["pnl_est"]
+                try:  # 成本明細只是記錄：出任何錯都不能擋住平倉入帳
+                    cost = self._cost_row(pos, pid, row["closed"])
+                except Exception as e:
+                    print(f"{pos['symbol']} 成本明細失敗（不影響入帳）: {e}", flush=True)
+                    cost = None
+                if cost:
+                    row["cost"] = cost
                 if pos.get("settled"):  # 不是程式平的：交易所結算了合約。price_estimated = 結算價是估的
                     row.update(pos["settled"])
                 self.store.ledger.append(row)
@@ -1290,12 +1297,52 @@ class Trader:
                 self.notify(f"{_pair(pos['symbol'])} {_pslot(pos)} {_side_text(pos['side'])}已平倉："
                             f"{result:+.4f} USDT（{r:+.2f}R），累計 {cum:+.2f}R", link=pid)
             save()
+            if result is not None and row.get("cost"):  # 資金費用要多打一個請求：等平倉已經存好再查，慢或失敗都不影響入帳
+                try:
+                    self._cost_funding(pos, row)
+                    save()
+                except Exception as e:
+                    print(f"{pos['symbol']} 資金費用記錄失敗（不影響入帳）: {e}", flush=True)
         if failed:
             self._manage_out.fail(failed, t)
         else:
             self._manage_ok(t)
         if unsaved:
             raise unsaved[-1]
+
+    def _cost_row(self, pos: dict, pid: str, closed_ms: int) -> dict | None:
+        """帳本這一筆的成本明細，全部換成 R（除以 1R 的 USDT；網站是公開的，只放 R，不放金額）。
+        slip_entry / slip_exit / fee 是負的成本；funding 正 = 收到。r（帳本的損益）不含資金費用：
+        ideal + slip_entry + slip_exit + fee = r，funding 另外列。同一個幣同時有別的單時，幣安的資金費用不分是哪一張的，
+        funding 留 None（funding_shared = True），不亂分。整段包在 try 裡：記錄用的東西不能擋住平倉入帳。"""
+        usdt = pos.pop("cost_usdt", None)
+        base = pos.get("base_usdt")
+        if not usdt or not base:
+            return None
+        try:
+            out = {k: (None if v is None or isinstance(v, str) else round(v / base, 4))
+                   for k, v in usdt.items() if k not in ("entry_maker", "exit_maker", "source")}
+            out["source"] = usdt.get("source")
+            for k in ("entry_maker", "exit_maker"):  # 掛單成交的數量占比（0 = 全吃單）
+                out[k] = None if usdt.get(k) is None else round(usdt[k], 3)
+            out["funding"], out["funding_shared"] = None, None  # 平倉入帳後由 _cost_funding 補上
+            return out
+        except Exception as e:
+            print(f"{pos['symbol']} 成本明細存不進帳本（不影響損益）: {e}", flush=True)
+            return None
+
+    def _cost_funding(self, pos: dict, row: dict) -> None:
+        """補上帳本這一筆的資金費用（R）。同一個幣同時有別的單（還在持倉、或持倉期間內平倉的）時，幣安的資金費用分不開，
+        funding 留 None、funding_shared = True。"""
+        cost, base = row["cost"], pos.get("base_usdt")
+        others = [q for q, p in self.store.positions.items() if p["symbol"] == pos["symbol"]]
+        others += [x for x in self.store.ledger if x["symbol"] == pos["symbol"]
+                   and x.get("closed", 0) > pos["opened"] and x.get("id") != row["id"]]
+        cost["funding_shared"] = bool(others)
+        if others or not base or not hasattr(self.broker, "funding_usdt"):
+            return
+        f = self.broker.funding_usdt(pos, row["closed"])
+        cost["funding"] = None if f is None else round(f / base, 4)
 
     def step_audit(self, now: pd.Timestamp) -> None:
         """大約每小時比對一次交易所倉位：比程式記錄多（例如下單結果不明、其實成交了）就提醒，同一個差異只提醒一次。"""
@@ -3100,7 +3147,46 @@ class LiveBroker:
         d = 1 if pos["side"] == LONG else -1
         entry_px = sum(float(t["price"]) * float(t["qty"]) for t in ent) / eq
         gross = sum(d * (float(t["price"]) - entry_px) * float(t["qty"]) for t in out)
-        return gross - sum(float(t.get("commission") or 0) for t in rows)
+        fee = sum(float(t.get("commission") or 0) for t in rows)
+        try:  # 成本明細只是記錄，算錯或缺資料不能影響損益和平倉
+            pos["cost_usdt"] = self._cost_breakdown(pos, d, entry_px, eq, out, gross, fee, ent)
+        except Exception as e:
+            print(f"{pos['symbol']} 成本明細算不出來（不影響損益）: {e}", flush=True)
+        return gross - fee
+
+    @staticmethod
+    def _maker_share(rows: list[dict]) -> float | None:
+        """這批成交裡掛單（maker）成交的數量占比；幣安沒回 maker 欄就是 None。"""
+        qty = sum(float(t["qty"]) for t in rows)
+        if not qty or any("maker" not in t for t in rows):
+            return None
+        return sum(float(t["qty"]) for t in rows if t["maker"]) / qty
+
+    def _cost_breakdown(self, pos: dict, d: int, entry_px: float, eq: float, out: list, gross: float, fee: float,
+                        ent: list) -> dict:
+        """實盤和回測差在哪（USDT，之後由 Trader 除以 1R 轉成 R；負 = 成本）：
+        slip_entry 實際進場價比訊號價差多少、slip_exit 出場成交價比觸發價差多少、fee 實際手續費；
+        ideal = 全部照訊號價進、照觸發價出、不計費用的損益（回測的樣子），所以 ideal + slip_entry + slip_exit + fee = 實現損益。
+        止損的滑價用成交價比止損價算；止盈是掛單成交、價格就是掛單價；市價平倉（時間到、收盤跌回均線）沒有觸發價可比，算 0。所以出場滑價是下限。"""
+        sig_px = float((pos.get("signal") or {}).get("price") or 0)
+        if not sig_px:
+            raise ValueError("沒有訊號價")
+        slip_entry = -d * (entry_px - sig_px) * eq
+        # pos['fills'] 的止損記的是實際成交價（止盈是掛單價），所以止損的滑價另外用 stop_slip 補回來，理想的出場才是止損價
+        # 進場價和訊號價不同時，止損、止盈會照實際成交價重算（_prime），所以理想的結果要把出場價換回以訊號價為準的位置
+        scale = sig_px / entry_px
+        ideal = sum(d * (p - entry_px) * q for q, p in pos["fills"]) * scale - pos.get("stop_slip", 0.0) * scale
+        slip_exit = gross - ideal - slip_entry
+        return {"ideal": ideal, "slip_entry": slip_entry, "slip_exit": slip_exit, "fee": -fee,
+                "entry_maker": self._maker_share(ent), "exit_maker": self._maker_share(out), "source": "fills"}
+
+    def funding_usdt(self, pos: dict, end_ms: int) -> float | None:
+        """持倉期間這個幣收到（+）或付出（−）的資金費用（USDT）；查不到回 None。"""
+        try:
+            return self.client.funding_income(pos["symbol"], int(pos["opened"]), int(end_ms))
+        except Exception as e:
+            print(f"{pos['symbol']} 查資金費用失敗: {_clean_err(e)}", flush=True)
+            return None
 
     def _cancel_orders(self, pos: dict) -> None:
         """取消這張單還掛著的止損、止盈，並從這一輪的掛單快取拿掉（之後查狀態會直接問交易所，不會誤判成還掛著）。"""
@@ -3162,6 +3248,19 @@ class LiveBroker:
         real = self.fills_pnl(pos)
         if real is None:
             pos["pnl_source"] = "estimate"
+            try:  # 沒有成交明細：手續費用估的，出場滑價不知道；進場價和訊號價的差還是看得到
+                sig_px = float((pos.get("signal") or {}).get("price") or 0)
+                d = 1 if pos["side"] == LONG else -1
+                if sig_px:
+                    e = pos["entry"]
+                    sc = sig_px / e
+                    ideal = (sum(d * (p - e) * q for q, p in pos["fills"]) - pos.get("stop_slip", 0.0)) * sc
+                    fee = self.cfg.fee * (pos["entry"] * pos["qty_f"] + sum(p * q for q, p in pos["fills"]))
+                    pos["cost_usdt"] = {"ideal": ideal, "slip_entry": -d * (pos["entry"] - sig_px) * pos["qty_f"],
+                                        "slip_exit": pos.get("stop_slip", 0.0), "fee": -fee, "entry_maker": None, "exit_maker": None,
+                                        "source": "estimate"}
+            except Exception as e:
+                print(f"{pos['symbol']} 成本明細算不出來（不影響損益）: {e}", flush=True)
             return est
         pos["pnl_source"], pos["pnl_est"] = "fills", est
         return real
@@ -3475,6 +3574,8 @@ class LiveBroker:
             extra = placed - pos["remaining"]
             if pos["remaining"] > 0:
                 pos["fills"].append([pos["remaining"], stop_price])
+                dd = 1 if pos["side"] == LONG else -1  # 止損成交價比止損價差多少（USDT，負 = 滑價成本）：成本明細用
+                pos["stop_slip"] = pos.get("stop_slip", 0.0) + dd * (stop_price - pos["stop"]) * pos["remaining"]
             pos["remaining"] = 0.0
             if extra > pos["step"] / 2 and siblings:
                 self._absorb_excess(pos, extra, stop_price, siblings)
