@@ -1523,7 +1523,9 @@ def test_daily_turnover_uses_last_30_days_of_closed_bars():
     df = candles([(101, 99, 100)] * 400)          # 2H：30 天 = 360 根
     df["volume"] = 10.0
     assert daily_turnover(df, "2H") == pytest.approx(360 * 10 * 100 / 30)
-    assert daily_turnover(df.iloc[:100], "2H") is None
+    # 上架不滿 30 天：有幾根算幾根、照樣除以 30（和研究一樣）。以前回 None，成交額門檻就沒作用
+    assert daily_turnover(df.iloc[:100], "2H") == pytest.approx(100 * 10 * 100 / 30)
+    assert daily_turnover(df.iloc[:11], "2H") is None       # 連 1 天都不到
 
 
 def test_illiquid_coin_is_skipped(tmp_path):
@@ -2469,3 +2471,108 @@ def test_notifier_sends_trade_url(monkeypatch):
     assert n.flush(5)
     assert got[0] == ("［p］有單", "https://dennyhty.github.io/denny-quant/#t=LTCUSDT%7C2H%7CLONG%7C1798365600%7Cengulf_1d")
     assert got[1] == "［p］沒單"
+
+
+# ---------- 2026-12-29 審查：實盤和回測要看同一個數字 ----------
+def _funding_rows(now_ms, spec):
+    """spec: [(代號, 幾小時前結算, 費率)] → fundingRate 端點的格式（照時間由舊到新）。"""
+    rows = [{"symbol": s, "fundingTime": int(now_ms - h * 3_600_000), "fundingRate": str(r)} for s, h, r in spec]
+    return sorted(rows, key=lambda x: x["fundingTime"])
+
+
+def test_last_funding_rate_reads_settled_rate_not_the_running_estimate(monkeypatch):
+    """看起來沒問題卻是錯的情況：premiumIndex 的 lastFundingRate 是這一期的預估值，正負號可能和已結算的相反。"""
+    now = 1_800_000_000_000
+    bmod, c, sess = _scripted([(200, _funding_rows(now, [("XUSDT", 1, "-0.0002")]))], monkeypatch)
+    monkeypatch.setattr(bmod.time, "time", lambda: now / 1000)
+    assert c.last_funding_rate("XUSDT") == pytest.approx(-0.0002)
+    assert sess.calls == [("GET", "/v1/fundingRate", {"symbol": "XUSDT", "limit": 1})]   # 不是 premiumIndex
+
+
+def test_last_funding_rate_is_none_when_no_recent_settlement(monkeypatch):
+    now = 1_800_000_000_000
+    bmod, c, _ = _scripted([(200, _funding_rows(now, [("XUSDT", 25, "-0.0002")])), (200, [])], monkeypatch)
+    monkeypatch.setattr(bmod.time, "time", lambda: now / 1000)
+    assert c.last_funding_rate("XUSDT") is None     # 超過 24 小時：和回測一樣當作沒有資料（照做）
+    assert c.last_funding_rate("XUSDT") is None     # 新上市還沒結算過
+
+
+def test_funding_rates_pages_back_until_8h_coins_are_covered(monkeypatch):
+    """一頁 1000 筆只涵蓋最近幾小時：8 小時結算一次的幣在下一頁。只看第一頁的話它們整批不見，全市場占比會算錯。"""
+    now = 1_800_000_000_000
+    page1 = _funding_rows(now, [("FASTUSDT", 5 - i * 0.004, "0.0001") for i in range(998)]
+                          + [("FASTUSDT", 0.5, "-0.0003"), ("FOURUSDT", 2, "0.0002")])
+    page2 = _funding_rows(now, [("SLOWUSDT", 7, "-0.0001"), ("FOURUSDT", 6, "-0.0009"), ("OLDUSDT", 10, "0.0001")])
+    bmod, c, sess = _scripted([(200, page1), (200, page2)], monkeypatch)
+    monkeypatch.setattr(bmod.time, "time", lambda: now / 1000)
+    rates = c.funding_rates()
+    assert rates == {"FASTUSDT": pytest.approx(-0.0003), "FOURUSDT": pytest.approx(0.0002),   # 每個幣取最新的一筆
+                     "SLOWUSDT": pytest.approx(-0.0001), "OLDUSDT": pytest.approx(0.0001)}
+    assert sess.calls[0] == ("GET", "/v1/fundingRate", {"limit": 1000})
+    assert sess.calls[1] == ("GET", "/v1/fundingRate", {"limit": 1000, "endTime": page1[0]["fundingTime"] - 1})
+
+
+def test_funding_rates_raises_when_history_cannot_be_covered(monkeypatch):
+    """該失敗的情況：每一頁都滿、卻一直翻不到 8 小時前 → 丟例外（上層查不到就不擋單），不能拿半套資料算占比。"""
+    now = 1_800_000_000_000
+    full = _funding_rows(now, [("FASTUSDT", 1 + i * 0.0001, "0.0001") for i in range(1000)])
+    bmod, c, sess = _scripted([(200, full)] * bmod_pages(), monkeypatch)
+    monkeypatch.setattr(bmod.time, "time", lambda: now / 1000)
+    with pytest.raises(RuntimeError, match="沒有抓滿"):
+        c.funding_rates()
+    assert len(sess.calls) == bmod_pages()
+
+
+def bmod_pages():
+    from denny_quant.trader import binance as bmod
+    return bmod.FUNDING_PAGES
+
+
+def test_short_goes_ahead_when_settled_funding_is_missing(tmp_path):
+    ex = FakeExchange()
+    ex.last_funding_rate = lambda symbol: None
+    cfg = Config(mode="testnet", state_dir=tmp_path, coins=["X"], skip_neg_funding_short=True)
+    tr = Trader(cfg, ex, LiveBroker(ex, ex, cfg), Notifier("test", sink=[]), {"XUSDT": F})
+    tr.try_open(make_signal(side=SHORT))
+    assert len(tr.store.positions) == 1
+
+
+def test_turnover_floor_applies_to_coin_listed_under_30_days(tmp_path):
+    """2H 上架 21 ~ 30 天的幣：K 線夠出訊號（250 根）但不滿 30 天（360 根），以前成交額是 None、門檻沒作用。"""
+    from denny_quant.trader.bot import daily_turnover
+    df = pd.DataFrame({"time": pd.date_range("2026-01-01", periods=300, freq="2h", tz="UTC"),
+                       "close": 1.0, "volume": 1e6})            # 每天 1,200 萬 U，25 天
+    adv = daily_turnover(df, "2H")
+    assert adv == pytest.approx(300 * 1e6 / 30)                  # 1,000 萬
+    ex = FakeExchange()
+    cfg = Config(mode="testnet", state_dir=tmp_path, coins=["X"], min_adv=3e7)
+    sink = []
+    tr = Trader(cfg, ex, LiveBroker(ex, ex, cfg), Notifier("test", sink=sink), {"XUSDT": F})
+    sig = make_signal(side=LONG)
+    sig.info = {"adv_usdt": adv}
+    tr.try_open(sig)
+    assert not tr.store.positions and tr.store.skipped[pos_id(sig)]["kind"] == "adv"
+
+
+def test_default_risk_matches_live(monkeypatch):
+    """實盤 0.3% 以前只寫在 VPS 的服務設定裡：repo 的預設要一樣，重裝服務才不會悄悄變回 0.25%。"""
+    import binance_trader
+    seen = {}
+    monkeypatch.setattr(binance_trader, "preflight", lambda venue, mode, risk, cap: seen.update(risk=risk) or 0)
+    monkeypatch.setenv("BINANCE_API_KEY", "k")
+    monkeypatch.setenv("BINANCE_API_SECRET", "s")
+    monkeypatch.setenv("TRADER_ALLOW_LIVE", "1")
+    assert binance_trader.main(["--mode", "live", "--check"]) == 0
+    assert seen["risk"] == 0.003
+
+
+def test_feed_shows_paused_for_mode_specific_pause_file(tmp_path):
+    spec = importlib.util.spec_from_file_location("trader_feed", Path(__file__).parent.parent / "deploy" / "trader_feed.py")
+    trader_feed = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(trader_feed)
+    (tmp_path / "live.json").write_text(json.dumps({"positions": {}, "ledger": [], "processed": {}}))
+    assert trader_feed.build(tmp_path)["books"]["live"]["paused"] is False
+    (tmp_path / "pause-testnet").touch()
+    assert trader_feed.build(tmp_path)["books"]["live"]["paused"] is False   # 別的模式的暫停檔不算
+    (tmp_path / "pause-live").touch()
+    assert trader_feed.build(tmp_path)["books"]["live"]["paused"] is True

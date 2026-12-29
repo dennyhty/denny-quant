@@ -4,7 +4,7 @@
   python binance_trader.py --mode testnet            # 測試網：要測試網的 BINANCE_API_KEY / BINANCE_API_SECRET
   TRADER_ALLOW_LIVE=1 python binance_trader.py --mode live   # 正式帳戶（測試網跑過再開）
 
-選項：--risk 0.0025（每筆風險）、--max-risk 0.01（最小下單量造成的風險上限）、--leverage 5（逐倉）、
+選項：--risk 0.003（每筆風險）、--max-risk 0.01（最小下單量造成的風險上限）、--leverage 5（逐倉）、
 --max-open 15（同時最多幾張）、--dd-half-r 20（回撤 20R 後風險減半）、--state-dir（狀態檔位置）、
 --no-stream（不開即時推送）、--poll-stream 300（推送正常時的輪詢間隔）、
 --min-adv 3e7（維加斯：近 30 天日均成交額低於 3,000 萬 U 的幣不做，0 = 不設）、
@@ -101,7 +101,7 @@ def preflight(venue: BinanceFutures, mode: str, risk: float, max_equity: float |
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--mode", choices=["paper", "testnet", "live"], default="paper")
-    ap.add_argument("--risk", type=float, default=0.0025)
+    ap.add_argument("--risk", type=float, default=0.003, help="每筆風險占權益的比例（預設 0.003 = 0.3%%，2026-11-20 起的實盤設定）")
     ap.add_argument("--max-risk", type=float, default=0.01)
     ap.add_argument("--leverage", type=int, default=5)
     ap.add_argument("--max-open", type=int, default=None)

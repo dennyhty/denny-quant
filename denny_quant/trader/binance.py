@@ -42,6 +42,22 @@ UNKNOWN_ORDER = -2011  # 取消時：Unknown order sent（已成交或已取消�
 POST_ONLY_REJECT = -5022  # 只掛單（GTX）的限價單一掛上去就會成交，幣安拒絕
 DUPLICATE = -4116   # ClientOrderId is duplicated
 DEAD = ("CANCELED", "EXPIRED", "REJECTED")
+FUNDING_FRESH = 24 * 3_600_000  # 已結算資金費率超過這麼久（毫秒）就當作沒有資料（和回測一樣是 24 小時）
+FUNDING_SPAN = 9 * 3_600_000    # 全市場費率要往回涵蓋多久：結算間隔最長 8 小時，多留 1 小時
+FUNDING_PAGES = 6               # 最多翻幾頁（每頁 1000 筆；2026-12 一頁約涵蓋 5 ~ 7 小時）
+
+
+def _latest_settled(rows, now_ms: float) -> dict[str, float]:
+    """fundingRate 的紀錄 → {代號: 最近一次已結算的費率}，只留 FUNDING_FRESH 內的。"""
+    best: dict[str, tuple[int, float]] = {}
+    for x in rows if isinstance(rows, list) else []:
+        try:
+            t, rate, sym = int(x["fundingTime"]), float(x["fundingRate"]), x["symbol"]
+        except (KeyError, TypeError, ValueError):
+            continue
+        if now_ms - t <= FUNDING_FRESH and (sym not in best or t > best[sym][0]):
+            best[sym] = (t, rate)
+    return {s: r for s, (_, r) in best.items()}
 
 
 class BinanceError(RuntimeError):
@@ -244,14 +260,29 @@ class BinanceFutures:
     def price(self, symbol: str) -> float:
         return float(self._request("GET", "/fapi/v1/ticker/price", {"symbol": symbol})["price"])
 
-    def last_funding_rate(self, symbol: str) -> float:
-        """最近一次已結算的資金費率（0.0001 = 0.01%），公開資料不用金鑰。"""
-        return float(self._request("GET", "/fapi/v1/premiumIndex", {"symbol": symbol})["lastFundingRate"])
+    def last_funding_rate(self, symbol: str) -> float | None:
+        """最近一次「已結算」的資金費率（0.0001 = 0.01%），公開資料不用金鑰；超過 FUNDING_FRESH 沒有結算紀錄回 None。
+        不能用 premiumIndex 的 lastFundingRate：那是這一期還在累積的預估值，和回測用的已結算費率不是同一個數字
+        （2026-12-29 查證：幣池 84 個幣有 8 個正負號相反）。"""
+        rows = self._request("GET", "/fapi/v1/fundingRate", {"symbol": symbol, "limit": 1})
+        return _latest_settled(rows, time.time() * 1000).get(symbol)
 
     def funding_rates(self) -> dict[str, float]:
-        """全部合約最近一次已結算的資金費率（一次請求）。"""
-        return {x["symbol"]: float(x["lastFundingRate"]) for x in self._request("GET", "/fapi/v1/premiumIndex")
-                if x.get("lastFundingRate") not in (None, "")}
+        """全部合約最近一次已結算的資金費率。這個端點不給 symbol 時一次回最新的 1000 筆（所有幣混在一起、照時間排），
+        結算間隔最長 8 小時，所以往回翻頁到涵蓋 FUNDING_SPAN 為止（平常 2 ~ 3 個請求；端點限 5 分鐘 500 次）。
+        翻不滿就丟例外：只拿到一部分的話，8 小時結算一次的幣會整批不見，全市場占比就算錯了。"""
+        now = time.time() * 1000
+        rows, end = [], None
+        for _ in range(FUNDING_PAGES):
+            page = self._request("GET", "/fapi/v1/fundingRate", {"limit": 1000, "endTime": end})
+            if not isinstance(page, list) or not page:
+                break
+            rows += page
+            oldest = min(int(x["fundingTime"]) for x in page)
+            if oldest <= now - FUNDING_SPAN or len(page) < 1000:
+                return _latest_settled(rows, now)
+            end = oldest - 1
+        raise RuntimeError("已結算資金費率沒有抓滿 8 小時")
 
     # ---------- 帳戶推播的 listenKey（只要 API 金鑰，不簽名；由即時推送的執行緒呼叫） ----------
     def new_listen_key(self) -> str:

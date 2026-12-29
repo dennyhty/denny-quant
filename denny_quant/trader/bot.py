@@ -12,12 +12,12 @@
 進場（和網站的實盤維加斯一樣）：
 - 只看剛收盤那一根的訊號；程式停機期間錯過的舊訊號不補做。
 - 同一個幣、同一個週期一次只做一張；2H 和 4H 可以同時各有一張，同方向也可以（Denny 2026-10-20 決定，和網站一致）。
-- 每筆風險 = 權益 × 0.25%（回撤減半時 × 0.5），最小下單量造成的實際風險超過 1% 就不做。
+- 每筆風險 = 權益 × --risk（預設 0.3%，回撤減半時 × 0.5），最小下單量造成的實際風險超過 1% 就不做。
 
 出場（和回測的 tracker 一樣）：止損 1.5 ATR（1R）；TP 1R / 3R / 5R 各平 1/4；TP1 後止損移到保本
 （進場價 + 來回手續費）、TP2 後移到 TP1；TP3 後最後 1/4 用 3 ATR 追蹤止損（TP3 觸及當下就從 TP3 價起算，
-之後每根 K 線收盤時更新，和 tracker 一樣只往有利方向移）；
-240 根 K 線還沒結束就市價平掉。
+之後每根 K 線收盤時更新，和 tracker 一樣只往有利方向移）。
+維加斯沒有時間出場（只有日線吞沒、新幣做空、下架做空有最長持有時間）。
 
 - paper：PaperBroker 直接用 tracker 算結果，和回測完全一致，只記帳。
 - testnet / live：LiveBroker 開倉後馬上在交易所掛止損（這張單的數量）和三個止盈（各 1/4），
@@ -81,7 +81,7 @@ HEALTH_CHECK = 5.0    # 等待時多久重看一次推播是否健康（斷了�
 @dataclass
 class Config:
     mode: str = "paper"
-    risk: float = 0.0025
+    risk: float = 0.0025  # 這裡的預設只有測試在用；實際跑的是 binance_trader.py 的 --risk（預設 0.3%，2026-11-20 起的實盤設定）
     max_risk: float = 0.01
     leverage: int = 5
     fee: float = 0.0005
@@ -110,6 +110,7 @@ class Config:
     # --no-delist-short 關掉；紙上交易不做（用 delist_shadow.py 的影子紀錄）
     delist_short: bool = False
     # 維加斯空單：最近一次已結算的資金費率為負就不做（空單擁擠、容易被軋）。
+    # 2026-12-29 起真的讀「已結算」的費率（/fapi/v1/fundingRate）；之前讀的是 premiumIndex 的預估值，和回測不是同一個數字。
     # 研究（report_funding_rs_20261201.md，事後發現）：負費率空單約 +0.01R、其他空單約 +0.33R，t -4.9；
     # 2026-12-01 Denny 決定實盤直接加。binance_trader.py 預設開，--allow-neg-funding-short 關掉。查不到費率照做
     skip_neg_funding_short: bool = False
@@ -135,9 +136,12 @@ def bar_close(now: pd.Timestamp, interval: str) -> pd.Timestamp:
 
 
 def daily_turnover(df: pd.DataFrame, interval: str, days: int = 30) -> float | None:
-    """近 days 天（已收盤 K 線）的日均成交額（USDT），用 成交量 × 收盤價 加總，和研究的算法一樣。K 線不夠就回 None。"""
+    """近 days 天（已收盤 K 線）的日均成交額（USDT），用 成交量 × 收盤價 加總，和研究的算法一樣。
+    上架不滿 days 天：有幾根算幾根、照樣除以 days（研究 vegas_params.py 的 rolling(min_periods=1 天) 也是這樣），
+    所以新幣的數字偏低、比較容易被門檻擋掉。以前不滿 days 天回 None，門檻就整個沒作用（2H 上架 21 ~ 30 天的幣）。
+    連 1 天都不到才回 None。"""
     n = int(pd.Timedelta(days=days) / BAR[interval])
-    if len(df) < n:
+    if len(df) < int(pd.Timedelta(days=1) / BAR[interval]):
         return None
     tail = df.iloc[-n:]
     return float((tail["volume"] * tail["close"]).sum() / days)
@@ -745,7 +749,7 @@ class Trader:
             self.store.save()
 
     def market_neg_funding(self) -> tuple[float | None, int]:
-        """幣池裡最近一次資金費率為負的比例（5 分鐘內重用）。查不到或不到 20 個幣回 (None, 幣數)。"""
+        """幣池裡最近一次已結算的資金費率為負的比例（5 分鐘內重用）。查不到或不到 20 個幣回 (None, 幣數)。"""
         now = time.time()
         if self._breadth is None or now - self._breadth[0] > 300:
             try:
