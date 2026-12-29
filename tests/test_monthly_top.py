@@ -74,10 +74,13 @@ def test_trader_refreshes_coins_monthly(tmp_path, monkeypatch):
 
 def test_turnover_at_uses_bars_before_signal_close():
     import pandas as pd
+    import pytest
     from denny_quant.signals.engine import turnover_at
     bar = pd.Timedelta(hours=4)
     t0 = pd.Timestamp("2026-10-01", tz="UTC")
     df = pd.DataFrame({"time": [t0 + i * bar for i in range(200)], "close": 2.0, "volume": 10.0})
     sig_close = df["time"].iloc[179] + bar
     assert turnover_at(df, sig_close, bar) == 2.0 * 10.0 * 6  # 每天 6 根
-    assert turnover_at(df, t0 + bar, bar) is None  # 不夠 30 天
+    assert turnover_at(df, t0 + bar, bar) is None  # 連 1 天都不到
+    # 不滿 30 天：有幾根算幾根、照樣除以 30（和交易程式的 daily_turnover 一樣，網站才標得出「成交額不足」）
+    assert turnover_at(df, t0 + 60 * bar, bar) == pytest.approx(60 * 2.0 * 10.0 / 30)

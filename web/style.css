@@ -169,6 +169,7 @@ body.page-other #back { display: none !important; }
 .tbl th { text-align: left; color: var(--muted); font-weight: 400; padding: 5px 6px; white-space: nowrap; border-bottom: 1px solid var(--line); }
 .tbl td { padding: 6px; border-top: 1px solid #1e222b; white-space: nowrap; }
 .tbl td.num, .tbl th.num { text-align: right; }
+.tbl td a { color: var(--gold); text-decoration: none; }
 .barcell { width: 22%; min-width: 60px; }
 .barcell i { display: block; height: 8px; border-radius: 4px; }
 .barcell i.pos { background: var(--long); }
@@ -221,3 +222,6 @@ a.rcard:active { opacity: .7; }
   .kpis b { font-size: 17px; }
   .funnel b { font-size: 17px; }
 }
+
+/* 手機：對照表只留最常看的欄，不用橫向滑 */
+@media (max-width: 520px) { .tbl .hide-sm { display: none; } .tbl table { font-size: 12px; } .tbl td, .tbl th { padding-left: 4px; padding-right: 4px; } }
