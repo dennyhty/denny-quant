@@ -544,6 +544,16 @@ class BinanceFutures:
         """某一張訂單的成交明細（userTrades 用 orderId 篩，不受 7 天時間範圍限制）。"""
         return self._request("GET", "/fapi/v1/userTrades", {"symbol": symbol, "orderId": order_id}, signed=True)
 
+    def funding_income(self, symbol: str, start_ms: int, end_ms: int) -> float:
+        """某個代號在這段時間收到（+）或付出（−）的資金費用（USDT），加總 income 的 FUNDING_FEE。
+        income 不分 LONG / SHORT：同一個幣有別的單同時在，呼叫的人要自己判斷歸屬（見 Trader._cost_row）。"""
+        rows = self._request("GET", "/fapi/v1/income", {"symbol": symbol, "incomeType": "FUNDING_FEE",
+                                                        "startTime": start_ms, "endTime": end_ms, "limit": 1000},
+                             signed=True)
+        if not isinstance(rows, list):
+            raise ValueError("income 回應格式不對")
+        return sum(float(x.get("income") or 0) for x in rows)
+
     def recent_trades(self, symbol: str) -> list[dict]:
         """這個合約最近的成交明細（不給時間和訂單時，幣安回最近 7 天、最多 1000 筆）。"""
         return self._request("GET", "/fapi/v1/userTrades", {"symbol": symbol, "limit": 1000}, signed=True)

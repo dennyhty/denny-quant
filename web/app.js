@@ -769,7 +769,13 @@ function openTrade() {
   const held = (book.positions || []).find((x) => x.id === id);
   const skipped = (book.skipped || {})[id] || skipInfo[id];
   let body;
-  if (done) body = `已平倉，結果 ${fmtR(done.r)}，${esc(fmtTime(done.closed, false))} 結束。${gone}，完整紀錄在<a href="#perf">績效</a>。`;
+  const costNote = (c) => {
+    if (!c) return "";
+    const f = (v) => (v == null ? "—" : fmtR(v));
+    const fund = c.funding == null ? (c.funding_shared ? "共用（分不開）" : "—") : fmtR(c.funding);
+    return `成本明細：理想 ${f(c.ideal)}，進場滑價 ${f(c.slip_entry)}，出場滑價 ${f(c.slip_exit)}，手續費 ${f(c.fee)}${c.source === "estimate" ? "（估）" : ""}；資金費用 ${fund}（不含在結果裡）。`;
+  };
+  if (done) body = `已平倉，結果 ${fmtR(done.r)}，${esc(fmtTime(done.closed, false))} 結束。${costNote(done.cost)}${gone}，完整紀錄在<a href="#perf">績效</a>。`;
   else if (held) body = `持倉中${held.pending ? "（限價單還沒成交）" : ""}。${gone}，目前持倉在<a href="#perf">績效</a>。`;
   else if (skipped) body = `交易程式沒有開這張單：${esc(skipped.text || skipped.kind)}。`;
   else if (liveBook && liveBook.updated > Number(sec) * 1000 + 30 * 60000)
