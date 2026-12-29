@@ -65,7 +65,7 @@ def test_estimate_path_still_records_entry_and_fee(tmp_path):
     tr.step_manage(T1)
     row = tr.store.ledger[-1]
     assert row["pnl_source"] == "estimate" and row["cost"]["source"] == "estimate"
-    assert row["cost"]["slip_exit"] is None and row["cost"]["fee"] < 0
+    assert row["cost"]["slip_exit"] == 0 and row["cost"]["fee"] < 0
 
 
 def test_funding_failure_never_blocks_the_close(tmp_path):
@@ -112,3 +112,47 @@ def test_public_feed_only_keeps_r_fields():
     cost = out["books"]["live"]["ledger"][0]["cost"]
     assert "fee_usdt" not in cost and "base_usdt" not in cost and cost["fee"] == -0.05
     assert "pnl" not in out["books"]["live"]["ledger"][0]
+
+
+def test_ideal_is_backtest_result_when_entry_slips(tmp_path):
+    ex = FakeExchange(df=candles([(101, 99, 100)] * 3), price=100.4)
+    tr, sink = make_trader(tmp_path, LiveBroker(ex, ex, Config()), ex)
+    tr.try_open(make_signal())
+    pos = next(iter(tr.store.positions.values()))
+    ex.trigger("", oid=pos["stop_id"])
+    tr.step_manage(T1)
+    row = tr.store.ledger[-1]
+    c = row["cost"]
+    assert c["ideal"] == pytest.approx(-1.0, abs=0.02)   # 回測：止損 = -1R
+    assert c["slip_entry"] < 0
+    assert c["ideal"] + c["slip_entry"] + c["slip_exit"] + c["fee"] == pytest.approx(row["r"], abs=2e-3)
+
+
+def test_estimate_path_components_add_up(tmp_path):
+    ex = FakeExchange(df=candles([(101, 99, 100)] * 3))
+
+    def broken(symbol, order_id):
+        raise RuntimeError("HTTP 500")
+
+    ex.order_trades = broken
+    tr, sink = make_trader(tmp_path, LiveBroker(ex, ex, Config()), ex)
+    tr.try_open(make_signal())
+    pos = next(iter(tr.store.positions.values()))
+    ex.trigger("", oid=pos["stop_id"], fill=95.5)
+    tr.step_manage(T1)
+    row = tr.store.ledger[-1]
+    c = row["cost"]
+    assert c["slip_exit"] == pytest.approx(-0.125)
+    assert c["ideal"] + c["slip_entry"] + c["slip_exit"] + c["fee"] == pytest.approx(row["r"], abs=2e-3)
+
+
+def test_slow_funding_lookup_runs_after_close_is_saved(tmp_path):
+    seen = {}
+
+    def spy(sym, a, b):
+        seen["closed_in_ledger"] = bool(tr.store.ledger) and not tr.store.positions
+        return -0.01
+
+    tr, ex = run_stop_loss(tmp_path, funding=spy)
+    tr.step_manage(T1)
+    assert seen["closed_in_ledger"] is True

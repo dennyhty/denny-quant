@@ -167,7 +167,7 @@ systemctl enable --now binance-trader@testnet
   對不上（例如多平到另一張單、手續費用 BNB 付、查詢失敗、舊的單沒有訂單 id）就用觸發價和 0.05% 手續費估算（`pnl_source: estimate`）。
 - 成本明細（帳本每筆的 `cost`，全部換成 R，2026-12-29 起）：`ideal`（照訊號價進、照觸發價出、不計費用，回測的樣子）+ `slip_entry` + `slip_exit` + `fee` = `r`；
   `funding` 另列、不含在 `r` 裡（查幣安 income 的 FUNDING_FEE；同幣同時有別的單時分不開，留 None 並標 `funding_shared`）；`entry_maker` / `exit_maker` 是掛單成交的數量占比。
-  出場滑價是下限（只有止損量得到：成交價比止損價）。沒有成交明細時 `source: estimate`、`slip_exit` 為 None。記錄出任何錯都不影響平倉入帳。
+  出場滑價是下限（只有止損量得到：成交價比止損價）。沒有成交明細時 `source: estimate`（手續費用估的，出場滑價只含止損）。資金費用在平倉入帳並存檔之後才查，查得慢或失敗都不影響入帳。記錄出任何錯都不影響平倉入帳。
   公開前 `scripts/sanitize_trader_feed.py` 只留 `cost` 裡以 R 計的欄位；網站在績效頁「成本明細」和單張單的說明顯示。還原：還原這個 PR，舊帳本的 `cost` 欄沒人讀也無害。
   兩種都沒算資金費。
 - 打幣安 API 的頻率：持倉管理每 60 秒一輪（`--poll`），掛單一輪只用一個請求列出所有幣的條件單；紙上交易每張單每 5 分鐘才重算一次，

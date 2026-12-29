@@ -1297,6 +1297,12 @@ class Trader:
                 self.notify(f"{_pair(pos['symbol'])} {_pslot(pos)} {_side_text(pos['side'])}已平倉："
                             f"{result:+.4f} USDT（{r:+.2f}R），累計 {cum:+.2f}R", link=pid)
             save()
+            if result is not None and row.get("cost"):  # 資金費用要多打一個請求：等平倉已經存好再查，慢或失敗都不影響入帳
+                try:
+                    self._cost_funding(pos, row)
+                    save()
+                except Exception as e:
+                    print(f"{pos['symbol']} 資金費用記錄失敗（不影響入帳）: {e}", flush=True)
         if failed:
             self._manage_out.fail(failed, t)
         else:
@@ -1319,17 +1325,24 @@ class Trader:
             out["source"] = usdt.get("source")
             for k in ("entry_maker", "exit_maker"):  # 掛單成交的數量占比（0 = 全吃單）
                 out[k] = None if usdt.get(k) is None else round(usdt[k], 3)
-            others = [q for q, p in self.store.positions.items() if q != pid and p["symbol"] == pos["symbol"]]
-            others += [x for x in self.store.ledger if x["symbol"] == pos["symbol"]
-                       and x.get("closed", 0) > pos["opened"] and x.get("id") != pid]
-            out["funding"], out["funding_shared"] = None, bool(others)
-            if not others and hasattr(self.broker, "funding_usdt"):
-                f = self.broker.funding_usdt(pos, closed_ms)
-                out["funding"] = None if f is None else round(f / base, 4)
+            out["funding"], out["funding_shared"] = None, None  # 平倉入帳後由 _cost_funding 補上
             return out
         except Exception as e:
             print(f"{pos['symbol']} 成本明細存不進帳本（不影響損益）: {e}", flush=True)
             return None
+
+    def _cost_funding(self, pos: dict, row: dict) -> None:
+        """補上帳本這一筆的資金費用（R）。同一個幣同時有別的單（還在持倉、或持倉期間內平倉的）時，幣安的資金費用分不開，
+        funding 留 None、funding_shared = True。"""
+        cost, base = row["cost"], pos.get("base_usdt")
+        others = [q for q, p in self.store.positions.items() if p["symbol"] == pos["symbol"]]
+        others += [x for x in self.store.ledger if x["symbol"] == pos["symbol"]
+                   and x.get("closed", 0) > pos["opened"] and x.get("id") != row["id"]]
+        cost["funding_shared"] = bool(others)
+        if others or not base or not hasattr(self.broker, "funding_usdt"):
+            return
+        f = self.broker.funding_usdt(pos, row["closed"])
+        cost["funding"] = None if f is None else round(f / base, 4)
 
     def step_audit(self, now: pd.Timestamp) -> None:
         """大約每小時比對一次交易所倉位：比程式記錄多（例如下單結果不明、其實成交了）就提醒，同一個差異只提醒一次。"""
@@ -3160,7 +3173,9 @@ class LiveBroker:
             raise ValueError("沒有訊號價")
         slip_entry = -d * (entry_px - sig_px) * eq
         # pos['fills'] 的止損記的是實際成交價（止盈是掛單價），所以止損的滑價另外用 stop_slip 補回來，理想的出場才是止損價
-        ideal = sum(d * (p - sig_px) * q for q, p in pos["fills"]) - pos.get("stop_slip", 0.0)
+        # 進場價和訊號價不同時，止損、止盈會照實際成交價重算（_prime），所以理想的結果要把出場價換回以訊號價為準的位置
+        scale = sig_px / entry_px
+        ideal = sum(d * (p - entry_px) * q for q, p in pos["fills"]) * scale - pos.get("stop_slip", 0.0) * scale
         slip_exit = gross - ideal - slip_entry
         return {"ideal": ideal, "slip_entry": slip_entry, "slip_exit": slip_exit, "fee": -fee,
                 "entry_maker": self._maker_share(ent), "exit_maker": self._maker_share(out), "source": "fills"}
@@ -3237,10 +3252,12 @@ class LiveBroker:
                 sig_px = float((pos.get("signal") or {}).get("price") or 0)
                 d = 1 if pos["side"] == LONG else -1
                 if sig_px:
-                    ideal = sum(d * (p - sig_px) * q for q, p in pos["fills"]) - pos.get("stop_slip", 0.0)
+                    e = pos["entry"]
+                    sc = sig_px / e
+                    ideal = (sum(d * (p - e) * q for q, p in pos["fills"]) - pos.get("stop_slip", 0.0)) * sc
                     fee = self.cfg.fee * (pos["entry"] * pos["qty_f"] + sum(p * q for q, p in pos["fills"]))
                     pos["cost_usdt"] = {"ideal": ideal, "slip_entry": -d * (pos["entry"] - sig_px) * pos["qty_f"],
-                                        "slip_exit": None, "fee": -fee, "entry_maker": None, "exit_maker": None,
+                                        "slip_exit": pos.get("stop_slip", 0.0), "fee": -fee, "entry_maker": None, "exit_maker": None,
                                         "source": "estimate"}
             except Exception as e:
                 print(f"{pos['symbol']} 成本明細算不出來（不影響損益）: {e}", flush=True)
