@@ -48,7 +48,7 @@ import pandas as pd
 
 from .. import indicators as ind
 from ..binance_history import binance_symbols
-from ..signals import delist_short, get, new_listing
+from ..signals import delist_short, get, new_listing, upbit_listing
 from ..signals.strategy import LONG, Signal
 from ..signals.tracker import breakeven, track
 from ..universe import TOP100, binance_perp_for, monthly_top
@@ -57,12 +57,13 @@ from .risk import RiskRules, can_open, risk_multiplier
 from .sizing import Filters, fmt, parse_filters, plan_size, split
 
 BAR = {"2H": pd.Timedelta(hours=2), "4H": pd.Timedelta(hours=4), "1D": pd.Timedelta(days=1)}
-VEGAS, ENGULF, NEW_LISTING, DELIST = "vegas_trend", "engulf_1d", new_listing.NAME, delist_short.NAME
+VEGAS, ENGULF, NEW_LISTING, DELIST, UPBIT = "vegas_trend", "engulf_1d", new_listing.NAME, delist_short.NAME, upbit_listing.NAME
 # 要掃描的（策略, 週期），同一個時間點多個都有訊號時照這個順序（2H 先做）
 SLOTS = ((VEGAS, "2H"), (VEGAS, "4H"), (ENGULF, "1D"), (NEW_LISTING, new_listing.INTERVAL))
-STRATEGY_TEXT = {ENGULF: "日線吞沒", NEW_LISTING: "新幣做空", DELIST: "下架做空"}  # 推播文字裡取代週期的名稱；維加斯沒列，照舊顯示 2H / 4H
+STRATEGY_TEXT = {ENGULF: "日線吞沒", NEW_LISTING: "新幣做空", DELIST: "下架做空", UPBIT: "Upbit 開盤做空"}  # 推播文字裡取代週期的名稱；維加斯沒列，照舊顯示 2H / 4H
 NEW_LISTING_LATE = 1800.0  # 新幣做空：收盤後超過幾秒才掃到（程式剛重啟、斷線）就不追，回測是收盤當下進場
 DELIST_POLL = 60.0           # 下架做空：多久看一次幣安公告（秒）；公告滿 5 分鐘那一刻另外會準時醒來
+UPBIT_POLL = 60.0            # Upbit 開盤做空：多久看一次 Upbit 的韓元市場清單（秒）；T0 + 60 分鐘那一刻另外會準時醒來
 DELIST_REFRESH = 600.0       # 下架做空：持倉期間多久重查一次合約結算時間（秒）
 KLINE_LIMIT = 1500  # 幣安單次 K 線上限；持倉沒有時間上限，抓的根數要夠涵蓋持倉期間
 LABEL = {"paper": "幣安紙上交易", "testnet": "幣安測試網", "live": "幣安實盤"}
@@ -110,6 +111,9 @@ class Config:
     # 下架做空（signals/delist_short.py）：看幣安公告，不看 K 線、幣池、成交額、資金費率。binance_trader.py 在測試網和實盤預設開，
     # --no-delist-short 關掉；紙上交易不做（用 delist_shadow.py 的影子紀錄）
     delist_short: bool = False
+    # Upbit 開盤做空（signals/upbit_listing.py）：看 Upbit 韓元市場清單，不看 K 線、幣池、成交額、資金費率。binance_trader.py 在測試網和實盤預設開，
+    # --no-upbit-short 關掉；紙上交易不做
+    upbit_short: bool = False
     # 維加斯空單：最近一次已結算的資金費率為負就不做（空單擁擠、容易被軋）。
     # 2026-12-29 起真的讀「已結算」的費率（/fapi/v1/fundingRate）；之前讀的是 premiumIndex 的預估值，和回測不是同一個數字。
     # 研究（report_funding_rs_20261201.md，事後發現）：負費率空單約 +0.01R、其他空單約 +0.33R，t -4.9；
@@ -251,6 +255,8 @@ class Store:
         self.skipped: dict[str, dict] = data.get("skipped", {})
         # 下架做空：since = 第一次啟動的時間（更早的公告不做），seen = 處理過的幣 -> 公告時間（每個幣只做一次，下單前就先記）
         self.delist: dict = data.get("delist") or {}
+        # Upbit 開盤做空：known = 看過的韓元市場（第一次啟動時的全部，之後新出現的才算事件）、pending = 還在等 T0 + 60 分鐘的、seen = 處理過的幣安合約
+        self.upbit: dict = data.get("upbit") or {}
         self.pool: list[str] = data.get("pool", [])  # 實盤掃描的幣（網站拿去標「不在實盤幣池」）
         # 進場單送出前先記在這裡（id -> {signal, tag, qty, t}），結果確定後拿掉。程式在中途被停掉、或送單結果不明時，
         # 之後用訂單 id 查回來接手；沒有這筆的話重啟會把同一個訊號再買一次，或留下沒人管的倉位
@@ -278,7 +284,7 @@ class Store:
     def save(self) -> None:
         text = json.dumps({"positions": self.positions, "ledger": self.ledger,
                            "processed": self.processed, "setup": self.setup,
-                           "leverage": self.leverage, "skipped": self.skipped, "delist": self.delist, "pool": self.pool,
+                           "leverage": self.leverage, "skipped": self.skipped, "delist": self.delist, "upbit": self.upbit, "pool": self.pool,
                            **({"entering": self.entering} if self.entering else {})}, ensure_ascii=False, indent=1)
         if text == self._last:  # 每分鐘每張單都存一次，沒變就不必重寫
             return
@@ -413,7 +419,7 @@ def _side_text(side: str) -> str:
 
 class Trader:
     def __init__(self, cfg: Config, data: BinanceFutures, broker, notify: Notifier, filters: dict[str, Filters],
-                 stream=None, announcements=None):
+                 stream=None, announcements=None, upbit_feed=None):
         self.cfg = cfg
         self.stream = stream      # 帳戶推播（stream.UserStream）：只用來叫醒主迴圈；None = 只輪詢
         self.data = data          # 行情（正式站）
@@ -438,7 +444,11 @@ class Trader:
         self._stream_out = Outage("即時推送", notify)
         self._manage_out = Outage("無法管理持倉", notify)
         self._loop_out = Outage("主迴圈無法正常執行", notify)
-        self.announcements = announcements or (delist_short.Feed() if cfg.delist_short else None)
+        self.announcements = announcements or (delist_short.Feed() if cfg.delist_short or cfg.upbit_short else None)
+        self.upbit_feed = upbit_feed or (upbit_listing.Feed() if cfg.upbit_short else None)
+        self._upbit_out = Outage("讀不到或看不懂 Upbit 市場清單，Upbit 開盤做空暫停開新倉（已開的倉位照常管理）", notify)
+        self._upbit_next = 0.0      # 下一次看 Upbit 的時間（Unix 秒）
+        self._upbit_ready = False   # 啟動後成功讀過 Upbit（印一行紀錄用）
         self._delist_out = Outage("讀不到或看不懂幣安下架公告，下架做空暫停開新倉（已開的倉位照常管理）", notify)
         self._delist_next = 0.0     # 下一次看公告的時間（Unix 秒）
         self._delist_refresh = 0.0  # 上次重查合約結算時間
@@ -727,9 +737,109 @@ class Trader:
                 self.notify(f"{_pair(sig.symbol)} 下架做空開倉流程出錯，不會重試，請到幣安確認有沒有倉位：{e}",
                             link=pos_id(sig))
 
+    # ---------- Upbit 開盤做空 ----------
+    def poll_upbit(self) -> None:
+        """看一次 Upbit 的韓元市場清單（idle 等待時約每分鐘一次）。任何錯誤都不影響其他策略；
+        讀不到、格式不對就不開倉，超過 10 分鐘推播警報。"""
+        t = self._clock()
+        self._upbit_next = t + UPBIT_POLL
+        try:
+            self._upbit_scan(int(t * 1000))
+        except Exception as e:
+            print(time.strftime("%Y-%m-%d %H:%M:%S"), f"Upbit 市場清單這次沒處理完，稍後再試：{e}", flush=True)
+            self._upbit_out.fail(str(e), self._clock())
+        else:
+            self._upbit_out.ok(self._clock())
+
+    def _upbit_scan(self, now: int) -> None:
+        ub, book = upbit_listing, self.store.upbit
+        bases = self.upbit_feed.krw_bases()
+        if not self._upbit_ready:
+            self._upbit_ready = True
+            print(time.strftime("%Y-%m-%d %H:%M:%S"), f"Upbit 市場清單讀取正常：{len(bases)} 個韓元市場", flush=True)
+        if "known" not in book:  # 第一次啟動：現有的市場一律不做，之後新出現的才算
+            book.update({"since": now, "known": sorted(bases), "pending": {}, "seen": {}})
+            self.store.save()
+            return
+        new = sorted(bases - set(book["known"]))
+        if new:  # 先記起來再處理：重啟不會把同一個市場當成又一個新事件
+            book["known"] = sorted(set(book["known"]) | bases)
+            book["pending"].update({b: {"seen": now} for b in new})
+            self.store.save()
+        error = None
+        for base, st in sorted(book["pending"].items(), key=lambda kv: kv[1]["seen"]):
+            try:
+                self._upbit_event(base, st, now)
+            except Exception as e:  # 還沒記成處理過：下一次再試，直到過了追單期限；其他市場照常處理
+                error = error or e
+        if error:
+            raise error
+
+    def _upbit_event(self, base: str, st: dict, now: int) -> None:
+        """一個新出現的韓元市場：查第一根 1 分 K 當 T0，T0 + 60 分鐘市價做空。所有查詢都成功才記成處理過，記完才下單。"""
+        ub, ds, book = upbit_listing, delist_short, self.store.upbit
+        head = f"Upbit 新開韓元市場 {base}"
+
+        def done(text: str = "") -> None:
+            book["pending"].pop(base, None)
+            self.store.save()
+            if text:
+                self.notify(f"{head}：{text}")
+
+        if "t0" not in st:
+            try:
+                t0 = self.upbit_feed.first_candle(base, now)
+            except ub.TooOld:  # 不是剛開的市場（例如下架後重新上架、清單暫時缺漏）：只算這個市場不做，不算 Upbit 故障
+                return done("不是剛開的市場（第一根 K 線太舊），不做")
+            except Exception as e:  # 同一個市場一直查不到（例如列出後又被撤掉，K 線回 404）：超過 24 小時就放棄，免得永遠卡在待處理、一直報故障
+                if now - st["seen"] > ub.GIVE_UP:
+                    return done(f"超過 24 小時一直查不到第一根 K 線（{e}），放棄")
+                raise
+            if t0 is None:  # 市場列出來了但還沒開始交易
+                if now - st["seen"] > ub.GIVE_UP:
+                    return done("列出來超過 24 小時還沒有成交，放棄")
+                return
+            st["t0"] = t0
+            self.store.save()
+        t0, due = st["t0"], st["t0"] + ub.DELAY
+        if now < due:
+            self._upbit_next = min(self._upbit_next, due / 1000)
+            return
+        if now - due > ub.LATE:
+            return done(f"開盤時間 {time.strftime('%m-%d %H:%M', time.gmtime(t0 / 1000))} UTC，已過了 {(now - due) / ub.MIN:.0f} 分鐘才處理到，不追")
+        if base in ub.STABLE_WRAP:
+            return done("穩定幣或包裝幣，不做")
+        info = {s["symbol"]: s for s in self.data.exchange_info()["symbols"]}
+        sym = ub.perp(base, info, t0)
+        if not sym:
+            return done("幣安沒有上架滿 14 天的交易中永續合約，不做")
+        arts = self.announcements.articles(now)  # 讀不到就丟錯誤，下次再試（寧可不做，不能漏掉這條規則）
+        if min(a["release"] for a in arts) > t0 - ub.PRIOR:
+            return done("幣安下架公告清單沒有涵蓋到開盤前 30 天，查不了「有沒有下架公告」，不做")
+        if ub.delisted_before(base, t0, arts, ds):
+            return done("開盤前 30 天內有幣安現貨下架公告，不做")
+        if sym in book["seen"]:
+            return done("這個合約已經處理過")
+        client = getattr(self.broker, "client", None) or self.data
+        venue_info = info if client is self.data else {s["symbol"]: s for s in client.exchange_info()["symbols"]}
+        filters = parse_filters({"symbols": list(venue_info.values())})
+        if sym not in filters:
+            return done(f"在{LABEL.get(self.cfg.mode, self.cfg.mode)}沒有 {_pair(sym)} 這個合約，不做")
+        exit_at = ds.exit_time(now, [info[sym].get("deliveryDate"), venue_info[sym].get("deliveryDate")])
+        if exit_at - now < ub.MIN_LEFT:
+            return done(f"{_pair(sym)} 合約太快結算，不做")
+        sig = ub.signal(sym, self.data.price(sym), t0, exit_at)
+        book["seen"][sym] = t0
+        done(f"T0 {time.strftime('%m-%d %H:%M', time.gmtime(t0 / 1000))} UTC，做空 {_pair(sym)}")
+        self.filters[sym] = filters[sym]
+        try:
+            self.try_open(sig)
+        except Exception as e:  # 已經記成處理過，不會重試：一定要讓人知道
+            self.notify(f"{_pair(sym)} Upbit 開盤做空開倉流程出錯，不會重試，請到幣安確認有沒有倉位：{e}", link=pos_id(sig))
+
     def step_delist_exits(self, now: pd.Timestamp) -> None:
         """下架做空的持倉：定期重查合約結算時間（公告後才排定或提前都可能），平倉時間只會往前改、不會往後延。"""
-        held = [p for p in self.store.positions.values() if p.get("strategy") == DELIST]
+        held = [p for p in self.store.positions.values() if p.get("strategy") in (DELIST, UPBIT)]
         t = self._clock()
         if not held or t - self._delist_refresh < DELIST_REFRESH:
             return
@@ -794,7 +904,7 @@ class Trader:
                 self.store.save()
                 if rec.get("unknown"):
                     self.notify(f"{head}：已確認上次結果不明的進場單沒有下成（交易所查無此單），這張不做", link=pid)
-                elif sig.strategy in (NEW_LISTING, DELIST):  # 這兩種不會重掃補回來
+                elif sig.strategy in (NEW_LISTING, DELIST, UPBIT):  # 這幾種不會重掃補回來
                     self.notify(f"{head}：上次的進場單沒有送到交易所（程式當時被停掉），這張不做", link=pid)
                 else:
                     print(time.strftime("%Y-%m-%d %H:%M:%S"), f"{head}：上次的進場單沒有送到交易所", flush=True)
@@ -852,7 +962,7 @@ class Trader:
         reason = self.blocked(sig)
         kind = "dup" if reason else ""
         adv = (sig.info or {}).get("adv_usdt")
-        min_adv = {ENGULF: self.cfg.engulf_min_adv, NEW_LISTING: 0.0, DELIST: 0.0}.get(sig.strategy, self.cfg.min_adv)
+        min_adv = {ENGULF: self.cfg.engulf_min_adv, NEW_LISTING: 0.0, DELIST: 0.0, UPBIT: 0.0}.get(sig.strategy, self.cfg.min_adv)
         if not reason and min_adv > 0 and adv is not None and adv < min_adv:
             reason = f"近 30 天日均成交額 {adv / 1e4:,.0f} 萬 U，低於門檻 {min_adv / 1e4:,.0f} 萬 U"
             kind = "adv"
@@ -889,7 +999,7 @@ class Trader:
             self.notify(f"{head}，不做：讀不到帳戶餘額（{e}）", link=pos_id(sig))
             return
         f = self.filters[sig.symbol]
-        if sig.strategy in (NEW_LISTING, DELIST):  # 倉位約 5 U，剛好在最小名目金額：留 5%，收盤到下單之間跌一點才不會被拒（-4164）
+        if sig.strategy in (NEW_LISTING, DELIST, UPBIT):  # 倉位約 5 U，剛好在最小名目金額：留 5%，收盤到下單之間跌一點才不會被拒（-4164）
             f = replace(f, min_notional=f.min_notional * 1.05)
         size, why = plan_size(equity, self.cfg.risk * mult, sig.price, sig.sl, f,
                               _portions(sig), self.cfg.max_risk)
@@ -942,7 +1052,7 @@ class Trader:
                         f"{self.cfg.entry_wait / 60:.0f} 分鐘內沒成交完的部分改市價{extra}", link=pos["id"])
         else:
             tps = f"TP {' / '.join(f'{t:.6g}' for t in pos['tps'])}" if pos["tps"] else "沒有止盈"
-            if sig.strategy == DELIST and pos.get("exit_at"):
+            if sig.strategy in (DELIST, UPBIT) and pos.get("exit_at"):
                 tps += f"，最晚 {time.strftime('%m-%d %H:%M', time.gmtime(pos['exit_at'] / 1000))} UTC 平倉"
             self.notify(f"{head}，已開倉 {pos['qty']} @ {pos['entry']:.6g}，止損 {pos['stop']:.6g}，{tps}{extra}", link=pos_id(sig))
         if pos.get("warn"):  # 例如槓桿調不下來
@@ -1164,6 +1274,13 @@ class Trader:
                         self._urgent = max(self._urgent, 1)
                     continue
                 wait = min(wait, self._delist_next - now)
+            if self.cfg.upbit_short:
+                if now >= self._upbit_next:
+                    self.poll_upbit()
+                    if any(self._needs_retry(p) for p in self.store.positions.values()):
+                        self._urgent = max(self._urgent, 1)
+                    continue
+                wait = min(wait, self._upbit_next - now)
             if self._wait(wake, wait):
                 break
         # 一批事件（例如止盈成交帶出好幾個事件）只跑一輪；離上一輪太近就等到滿 STREAM_GAP 秒
@@ -1277,7 +1394,7 @@ def client_tag(sig: Signal) -> str:
     name = sig.symbol
     if not re.fullmatch(r"[A-Za-z0-9]+", name) or len(name) > 14:
         name = hashlib.md5(sig.symbol.encode()).hexdigest()[:10]
-    return f"{ {VEGAS: 'v', NEW_LISTING: 'n', DELIST: 'd'}.get(sig.strategy, 'g')}{sig.interval}{int(sig.time.timestamp())}{sig.side[0]}{name}"
+    return f"{ {VEGAS: 'v', NEW_LISTING: 'n', DELIST: 'd', UPBIT: 'u'}.get(sig.strategy, 'g')}{sig.interval}{int(sig.time.timestamp())}{sig.side[0]}{name}"
 
 
 class EntryUnknown(RuntimeError):

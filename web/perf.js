@@ -25,7 +25,7 @@
   const STATUS_CLASS = { live: "st-live", observe: "st-observe", keep: "st-keep", pending: "st-pending", rejected: "st-rejected", info: "st-info" };
 
   let page = "signals";
-  let bt = null, bt2 = null, bt3 = null, bt4 = null, trader = null, research = null;
+  let bt = null, bt2 = null, bt3 = null, bt4 = null, bt5 = null, trader = null, research = null;
   let book = store("perf-book") || "4H+2H";
   let curveMode = store("perf-curve") || "simple";
   let mode = store("perf-mode") || null;
@@ -90,12 +90,13 @@
     const el = $id("perf-view");
     if (!bt || !trader) {
       el.innerHTML = `<div class="empty">讀取中…</div>`;
-      const [b, t, g, n, dl] = await Promise.allSettled([getJson("perf/vegas_backtest.json"), getJson("data/trader.json"),
-        getJson("perf/engulf_backtest.json"), getJson("perf/new_listing_backtest.json"), getJson("perf/delist_backtest.json")]);
+      const [b, t, g, n, dl, ub] = await Promise.allSettled([getJson("perf/vegas_backtest.json"), getJson("data/trader.json"),
+        getJson("perf/engulf_backtest.json"), getJson("perf/new_listing_backtest.json"), getJson("perf/delist_backtest.json"), getJson("perf/upbit_backtest.json")]);
       bt = b.status === "fulfilled" ? b.value : { error: b.reason?.message };
       bt2 = g.status === "fulfilled" ? g.value : { error: g.reason?.message };
       bt3 = n.status === "fulfilled" ? n.value : { error: n.reason?.message };
       bt4 = dl.status === "fulfilled" ? dl.value : { error: dl.reason?.message };
+      bt5 = ub.status === "fulfilled" ? ub.value : { error: ub.reason?.message };
       trader = t.status === "fulfilled" ? t.value : { books: {} };
       if (page !== "perf") return;
     }
@@ -108,12 +109,14 @@
         <a href="#perf/bt-engulf" class="${hs === "#perf/bt-engulf" ? "on" : ""}">日線吞沒回測</a>
         <a href="#perf/bt-new" class="${hs === "#perf/bt-new" ? "on" : ""}">新幣做空回測</a>
         <a href="#perf/bt-delist" class="${hs === "#perf/bt-delist" ? "on" : ""}">下架做空回測</a>
+        <a href="#perf/bt-upbit" class="${hs === "#perf/bt-upbit" ? "on" : ""}">Upbit 開盤做空回測</a>
       </div>
       <div id="perf-body"></div>`;
     if (hs === "#perf/bt") renderBacktest($id("perf-body"), bt);
     else if (hs === "#perf/bt-engulf") renderBacktest($id("perf-body"), bt2, "engulf");
     else if (hs === "#perf/bt-new") renderBacktest($id("perf-body"), bt3, "new");
     else if (hs === "#perf/bt-delist") renderBacktest($id("perf-body"), bt4, "delist");
+    else if (hs === "#perf/bt-upbit") renderBacktest($id("perf-body"), bt5, "upbit");
     else renderTrader($id("perf-body"));
   }
 
@@ -152,7 +155,7 @@
     // 各策略分開和自己的回測比：全部混在一起和維加斯回測比會誤導（日線吞沒、新幣做空、下架做空的回測數字都不一樣）
     const refOf = (d, k) => (d && d.books && d.books[k] ? d.books[k].metrics : null);
     const STRATS = [["vegas_trend", "維加斯 2H + 4H", refOf(bt, "4H+2H"), "#perf/bt"], ["engulf_1d", "日線吞沒", refOf(bt2, "1D"), "#perf/bt-engulf"],
-      ["new_listing", "新幣做空", refOf(bt3, "new_listing"), "#perf/bt-new"], ["delist_short", "下架做空", refOf(bt4, "delist_short"), "#perf/bt-delist"]];
+      ["new_listing", "新幣做空", refOf(bt3, "new_listing"), "#perf/bt-new"], ["delist_short", "下架做空", refOf(bt4, "delist_short"), "#perf/bt-delist"], ["upbit_listing", "Upbit 開盤做空", refOf(bt5, "upbit_listing"), "#perf/bt-upbit"]];
     const of = (list, name) => list.filter((x) => (x.strategy || "vegas_trend") === name);
     const stratRows = STRATS.map(([name, title, ref, link]) => {
       const s2 = traderStats(of(ledger, name)), held = of(open, name);
@@ -210,7 +213,7 @@
   }
 
   /** 非維加斯的單（日線吞沒、新幣做空、下架做空）加一個策略標籤；舊紀錄沒有 strategy 欄，都是維加斯。 */
-  const STRAT_NAME = { engulf_1d: "日線吞沒", new_listing: "新幣做空", delist_short: "下架做空" };
+  const STRAT_NAME = { engulf_1d: "日線吞沒", new_listing: "新幣做空", delist_short: "下架做空", upbit_listing: "Upbit 開盤做空" };
   const stratChip = (x) => (STRAT_NAME[x.strategy] ? ` <span class="chip tag-chip">${h(STRAT_NAME[x.strategy])}</span>` : "");
 
   function openTable(open) {
@@ -237,11 +240,16 @@
 
   // 維加斯回測
   function renderBacktest(el, data, kind = "vegas") {
-    const engulf = kind === "engulf", isNew = kind === "new", isDelist = kind === "delist";
+    const engulf = kind === "engulf", isNew = kind === "new", isDelist = kind === "delist", isUpbit = kind === "upbit";
     if (!data || data.error || !data.books) { el.innerHTML = `<div class="panel">回測資料讀不到：${h(data && data.error)}</div>`; return; }
-    const B = isDelist ? data.books.delist_short : isNew ? data.books.new_listing : engulf ? data.books["1D"] : (data.books[book] || data.books["4H+2H"]);
+    const B = isUpbit ? data.books.upbit_listing : isDelist ? data.books.delist_short : isNew ? data.books.new_listing : engulf ? data.books["1D"] : (data.books[book] || data.books["4H+2H"]);
     const m = B.metrics;
-    const head = isDelist
+    const head = isUpbit
+      ? `<div class="row-between"><h3>Upbit 開盤做空 <span class="chip tag-chip">實盤規則回測</span></h3></div>
+        <p class="muted">${m.start} ~ ${m.end}，${m.events} 個在 Upbit 開韓元市場、當時幣安已有滿 14 天永續合約的幣，每個幣只做一次。
+          每筆風險 ${(data.risk * 100).toFixed(2)}%，<b>已扣</b>手續費每邊 0.05%、滑價（進場 0.25%、出場 0.25%、止損 1%）和資金費率。規則：Upbit 韓元市場第一根 1 分 K
+          之後 60 分鐘市價做空，止損 +30%、沒有止盈，最多抱 7 天，合約結算前 1 小時平倉，1 倍槓桿。這是用現在的規則回頭算，不是實際成交。</p>`
+      : isDelist
       ? `<div class="row-between"><h3>下架做空 <span class="chip tag-chip">實盤規則回測</span></h3></div>
         <p class="muted">${m.start} ~ ${m.end}，${m.announcements} 則幣安現貨下架公告、${m.coins} 個當時有永續合約可以做空的幣，每個幣只做一次。
           每筆風險 ${(data.risk * 100).toFixed(2)}%，<b>已扣</b>手續費每邊 0.05%、滑價（進場 0.5%、出場 0.25%、止損 1%）和資金費率。規則：公告「Binance Will Delist」
@@ -260,8 +268,14 @@
           <div class="seg small">${Object.keys(data.books).map((k) => `<button data-book="${k}" class="${k === book ? "on" : ""}">${k === "4H+2H" ? "4H+2H 實盤" : k}</button>`).join("")}</div></div>
         <p class="muted">${m.start} ~ ${m.end}，${m.coins} 個幣，幣安 USDT 永續（每月 CMC 前 100 名，含後來下市的幣；近 30 天日均成交額低於 3000 萬 U 的不做）。每筆風險 ${(data.risk * 100).toFixed(2)}%，
           <b>已扣</b>手續費每邊 0.05%、滑價和資金費率。${data.skip_neg_funding_short ? "2026-12-01 起和實盤一樣：資金費率為負時不做空" + (data.market_neg_funding_max ? `，全市場 ${Math.round(data.market_neg_funding_max * 100)}% 以上的幣資金費率為負時也不做空` : "") + "。" : ""}這是用現在的規則回頭算，不是實際成交。</p>`;
-    const name = isDelist ? "下架做空" : isNew ? "新幣做空" : engulf ? "日線吞沒" : `維加斯 ${book}`;
-    const caveats = isDelist ? `
+    const name = isUpbit ? "Upbit 開盤做空" : isDelist ? "下架做空" : isNew ? "新幣做空" : engulf ? "日線吞沒" : `維加斯 ${book}`;
+    const caveats = isUpbit ? `
+        <li><b>證據在邊緣</b>：同一批 14 組策略裡這組最好，分群 t 2.62。照舊門檻（2.69）不過，照 Denny 2026-12-29 選的新門檻（放錯機率上限 2.5%）勉強過；挑最好的一組，真實的優勢通常比數字小。</li>
+        <li>樣本很小：一年約 13 個事件，實盤要累積到 20 個以上才看得出來。</li>
+        <li>只含「現在還在 Upbit 交易」的幣；後來被 Upbit 下架的幣沒算進去（多半是跌的，漏掉它們讓做空結果偏保守）。</li>
+        <li>資金費率很貴：拉盤後的幣資金費率常為負，空方要付費，平均吃掉約 0.12R。行情不同時這個成本會變。</li>
+        <li>價格資料到 2026-10-31，之後的事件還沒納入；暴漲時止損可能成交在 +30% 以外，單筆可能虧超過 1R。</li>`
+      : isDelist ? `
         <li>樣本很小：只有 ${m.announcements} 則公告。同一則公告的幣會一起漲跌，實際上比較像 ${m.announcements} 次下注，不是 ${m.trades} 次。</li>
         <li>沒過原本的驗證門檻（筆數不到 300 筆，t ${num(m.t_cluster, 1)}，門檻約 4.1）；另外用 2018 ~ 2023 年的現貨價格驗證是成立的，但那些幣當時不能做空，沒算在這頁。</li>
         <li>各年差很多：2024 年幾乎打平，獲利集中在 2025 年和 2026 年上半年；2026 年 7 ~ 9 月 7 筆平均 −0.72R。</li>
@@ -309,19 +323,19 @@
         <div class="legend-row"><span style="--c:#d9b45a">${h(name)}</span>${curveMode === "compound" ? `<span style="--c:#6b7385">BTC 持有</span>` : ""}</div>
         <h3 class="mt">回撤（複利資金，已平倉）</h3>
         <div id="bt-dd" class="chart-box short"></div>
-        <p class="muted">這裡只看已平倉的單。把未平倉的浮動損益也算進去，回撤會再深幾個百分點${engulf || isNew || isDelist ? "" : "（舊的「同幣只做一張」規則下，最深一次已平倉 −35.7%、含浮動約 −39%）"}。</p>
+        <p class="muted">這裡只看已平倉的單。把未平倉的浮動損益也算進去，回撤會再深幾個百分點${engulf || isNew || isDelist || isUpbit ? "" : "（舊的「同幣只做一張」規則下，最深一次已平倉 −35.7%、含浮動約 −39%）"}。</p>
       </div>
       <div class="panel">
-        <h3>滾動期望值（最近 ${isDelist ? 20 : isNew ? 100 : engulf ? 300 : 500} 筆的平均 R）</h3>
+        <h3>滾動期望值（最近 ${isDelist || isUpbit ? 20 : isNew ? 100 : engulf ? 300 : 500} 筆的平均 R）</h3>
         <div id="bt-roll" class="chart-box"></div>
-        <p class="muted">${isDelist ? "低於 0 代表最近 20 筆是虧的。筆數少，線會跳得比較大。" : isNew ? "低於 0 代表最近 100 筆（約 5 個月）是虧的。" : engulf ? "低於 0 代表最近 300 筆（約 7 個月）是虧的。" : "低於 0 代表最近 500 筆（約 5 個月）是虧的。線越往下，優勢越弱；2026 年明顯變弱。"}</p>
+        <p class="muted">${isDelist || isUpbit ? "低於 0 代表最近 20 筆是虧的。筆數少，線會跳得比較大。" : isNew ? "低於 0 代表最近 100 筆（約 5 個月）是虧的。" : engulf ? "低於 0 代表最近 300 筆（約 7 個月）是虧的。" : "低於 0 代表最近 500 筆（約 5 個月）是虧的。線越往下，優勢越弱；2026 年明顯變弱。"}</p>
       </div>
       <div class="panel"><h3>各期間</h3>${recentTable(B.recent)}</div>
       <div class="panel"><h3>逐年</h3>${yearTable(B.yearly)}</div>
       <div class="panel"><h3>每月報酬（單利 %）</h3>${monthGrid(B.monthly)}</div>
       <div class="panel"><h3>多空、週期拆開</h3>${splitTable(B)}</div>
       <div class="panel"><h3>每筆 R 的分布</h3>${histSvg(B.histogram)}
-        <p class="muted">${isDelist ? "−1R 附近是止損（含滑價），其他都是抱到 7 天或合約結算前才平倉；沒有止盈，賺最多的一筆約 2R。" : isNew ? "−1R 附近是止損，+1R 附近是止盈，中間是抱滿 7 天平倉。" : engulf ? "−1R 附近是止損，0 附近多是 1R 平一半後保本出場，右邊是另一半等到 EMA20 跌回才出場的獲利，另有 60 天到期平倉。" : "−1R 附近是止損，0 附近是保本出場，右邊的長尾是追蹤止損抓到的大行情。勝率主要由出場規則決定。"}</p></div>
+        <p class="muted">${isUpbit ? "−1R 附近是止損（含滑價），其他都是抱到 7 天才平倉；沒有止盈。" : isDelist ? "−1R 附近是止損（含滑價），其他都是抱到 7 天或合約結算前才平倉；沒有止盈，賺最多的一筆約 2R。" : isNew ? "−1R 附近是止損，+1R 附近是止盈，中間是抱滿 7 天平倉。" : engulf ? "−1R 附近是止損，0 附近多是 1R 平一半後保本出場，右邊是另一半等到 EMA20 跌回才出場的獲利，另有 60 天到期平倉。" : "−1R 附近是止損，0 附近是保本出場，右邊的長尾是追蹤止損抓到的大行情。勝率主要由出場規則決定。"}</p></div>
       <div class="panel caveat"><h3>要打折看的地方</h3><ul>${caveats}
       </ul></div>`;
     el.querySelectorAll("[data-book]").forEach((x) => x.addEventListener("click", () => { book = x.dataset.book; store("perf-book", book); renderPerf(); }));
