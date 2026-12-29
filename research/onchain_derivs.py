@@ -183,7 +183,10 @@ def sharpe(d: pd.Series) -> float:
     return float(d.mean() / d.std() * np.sqrt(365)) if d.std() > 0 else np.nan
 
 
-def eval_filter(name: str, cfg: dict, tr: pd.DataFrame, base: pd.DataFrame, ms: dict, rng) -> dict:
+def eval_filter(name: str, cfg: dict, tr: pd.DataFrame, base: pd.DataFrame, ms: dict, rng, t_need: float = T_NEED,
+                lookup=None, min_segments: int = 0) -> dict:
+    """lookup(name, times)：市場層級訊號在進場時間的值（預設日資料 D+1、小時資料 t−1h）。min_segments>0：另加「被擋時段分散成幾個不相連區間」。"""
+    lookup = lookup or (lambda n, t: lookup_market(ms, n, t))
     col = cfg["col"]
     v_all = tr[col].to_numpy(float)
     ok_all = allowed(cfg, tr["side"].to_numpy(), v_all)
@@ -214,12 +217,12 @@ def eval_filter(name: str, cfg: dict, tr: pd.DataFrame, base: pd.DataFrame, ms: 
             ix = np.concatenate([blocks[i], blocks[j]])
             cuts.append(sharpe(d1.iloc[ix]) > sharpe(d0.iloc[ix]))
     # 6 安慰劑
-    pl = placebo(cfg, sub, tr, ms, keep, rng)
+    pl = placebo(cfg, sub, tr, lookup, keep, rng)
     real = mean_diff(sub["r_net"].to_numpy(float), keep)
     p_val = float((np.sum(pl >= real) + 1) / (len(pl) + 1))
     checks = {
-        "c1_diff_t": bool(dif > 0 and t >= T_NEED),
-        "c2_side_t": bool(dif_adj > 0 and t_adj >= T_NEED),
+        "c1_diff_t": bool(dif > 0 and t >= t_need),
+        "c2_side_t": bool(dif_adj > 0 and t_adj >= t_need),
         "c3_is_oos": bool(d_is > 0 and d_oos > 0),
         "c4_sharpe": bool(s1 > s0),
         "c4_years": bool(len(ywin) > 0 and np.mean(ywin) >= 0.6),
@@ -227,7 +230,10 @@ def eval_filter(name: str, cfg: dict, tr: pd.DataFrame, base: pd.DataFrame, ms: 
         "c5_blocked": bool(n_blk >= MIN_BLOCKED and n_blk_oos >= MIN_BLOCKED_OOS),
         "c6_placebo": bool(p_val <= 0.05),
     }
-    return {"cfg": name, "pop_trades": len(sub), "from": str(sub["time"].min().date()), "blocked": n_blk,
+    if min_segments:
+        seg = blocked_segments(cfg, lookup, sub["time"].min(), base["exit_t"].max())
+        checks["c7_segments"] = bool(seg >= min_segments)
+    return {"cfg": name, "blocked_segments": seg if min_segments else np.nan, "pop_trades": len(sub), "from": str(sub["time"].min().date()), "blocked": n_blk,
             "blocked_oos": n_blk_oos, "kept_r": sub.loc[keep, "r_net"].mean(), "blocked_r": sub.loc[~keep, "r_net"].mean(),
             "diff": dif, "t": t, "diff_adj": dif_adj, "t_adj": t_adj, "diff_is": d_is, "diff_oos": d_oos,
             "base_sharpe": s0, "filt_sharpe": s1, "years": len(yrs), "year_wins": int(sum(ywin)),
@@ -236,7 +242,7 @@ def eval_filter(name: str, cfg: dict, tr: pd.DataFrame, base: pd.DataFrame, ms: 
             "base_exp_r": base["r_net"].mean(), **checks, "pass": all(checks.values())}
 
 
-def placebo(cfg, sub, tr, ms, keep, rng) -> np.ndarray:
+def placebo(cfg, sub, tr, lookup, keep, rng) -> np.ndarray:
     """安慰劑 200 次的「留下 − 擋掉」每筆 R 差。
     幣層級訊號：同一天進場的單之間隨機打亂訊號值；市場層級：訊號時間隨機平移 30-180 天（涵蓋期間內環狀）。"""
     r = sub["r_net"].to_numpy(float)
@@ -261,9 +267,20 @@ def placebo(cfg, sub, tr, ms, keep, rng) -> np.ndarray:
     for k in range(N_SHUFFLE):
         sh = rng.integers(30, 181) * (1 if rng.random() < 0.5 else -1)
         tt = lo + pd.to_timedelta(((t - lo).dt.total_seconds().to_numpy() + sh * 86400) % span, unit="s")
-        vs = lookup_market(ms, cfg["col"], tt)
+        vs = lookup(cfg["col"], tt)
         out[k] = mean_diff(r, allowed(cfg, side, vs))
     return out
+
+
+def blocked_segments(cfg: dict, lookup, lo, hi, gap_days: int = 7) -> int:
+    """全市場訊號：每天 12:00 看有沒有（對多單或空單）擋單；相隔不到 gap_days 天的擋單日併成同一段，回傳段數。"""
+    days = pd.date_range(lo.floor("D"), hi.floor("D"), freq="D", tz="UTC") + pd.Timedelta(hours=12)
+    v = lookup(cfg["col"], days)
+    blocked = np.isfinite(v) & (~allowed(cfg, np.ones(len(v), int), v) | ~allowed(cfg, -np.ones(len(v), int), v))
+    pos = np.flatnonzero(blocked)
+    if not len(pos):
+        return 0
+    return int(1 + (np.diff(pos) > gap_days).sum())
 
 
 def run_filters() -> None:
