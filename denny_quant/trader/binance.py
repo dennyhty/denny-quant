@@ -41,6 +41,8 @@ NOT_FOUND = -2013   # Order does not exist
 UNKNOWN_ORDER = -2011  # 取消時：Unknown order sent（已成交或已取消）
 POST_ONLY_REJECT = -5022  # 只掛單（GTX）的限價單一掛上去就會成交，幣安拒絕
 DUPLICATE = -4116   # ClientOrderId is duplicated
+# 合約結算中 / 已下架（-4108）、代號不存在（-1121）、合約狀態不對（-1122）。只憑這個不能結案，還要確認倉位真的沒了
+NOT_TRADING = (-4108, -1121, -1122)
 DEAD = ("CANCELED", "EXPIRED", "REJECTED")
 FUNDING_FRESH = 24 * 3_600_000  # 已結算資金費率超過這麼久（毫秒）就當作沒有資料（和回測一樣是 24 小時）
 FUNDING_SPAN = 9 * 3_600_000    # 全市場費率要往回涵蓋多久：結算間隔最長 8 小時，多留 1 小時
@@ -267,6 +269,9 @@ class BinanceFutures:
     def price(self, symbol: str) -> float:
         return float(self._request("GET", "/fapi/v1/ticker/price", {"symbol": symbol})["price"])
 
+    def mark_price(self, symbol: str) -> float:
+        return float(self._request("GET", "/fapi/v1/premiumIndex", {"symbol": symbol}).get("markPrice") or 0)
+
     def last_funding_rate(self, symbol: str) -> float | None:
         """最近一次「已結算」的資金費率（0.0001 = 0.01%），公開資料不用金鑰；超過 FUNDING_FRESH 沒有結算紀錄回 None。
         不能用 premiumIndex 的 lastFundingRate：那是這一期還在累積的預估值，和回測用的已結算費率不是同一個數字
@@ -323,6 +328,19 @@ class BinanceFutures:
                 side = p.get("positionSide") or ("LONG" if float(p["positionAmt"]) > 0 else "SHORT")
                 out[(p["symbol"], side)] = amt
         return out
+
+    def position_amount(self, symbol: str, position_side: str) -> float | None:
+        """這個合約這一邊的持倉數量；0.0 = 確定沒有。回應是空的或看不懂時回 None（正常會列出所有合約，不能當成沒有倉位）。"""
+        rows = self._request("GET", "/fapi/v2/positionRisk", signed=True)
+        if not isinstance(rows, list) or not rows:
+            return None
+        total = 0.0
+        for p in rows:
+            if p.get("symbol") == symbol and p.get("positionSide") in (position_side, "BOTH", None):
+                if p.get("positionAmt") in (None, ""):
+                    return None
+                total += abs(float(p["positionAmt"]))
+        return total
 
     def position_risk(self) -> dict[tuple[str, str], dict]:
         """(代號, LONG/SHORT) → {"amt": 數量, "liq": 強平價, "entry": 均價, "margin": 逐倉保證金}。只列有倉位的。"""
@@ -511,6 +529,10 @@ class BinanceFutures:
     def order_trades(self, symbol: str, order_id) -> list[dict]:
         """某一張訂單的成交明細（userTrades 用 orderId 篩，不受 7 天時間範圍限制）。"""
         return self._request("GET", "/fapi/v1/userTrades", {"symbol": symbol, "orderId": order_id}, signed=True)
+
+    def recent_trades(self, symbol: str) -> list[dict]:
+        """這個合約最近的成交明細（不給時間和訂單時，幣安回最近 7 天、最多 1000 筆）。"""
+        return self._request("GET", "/fapi/v1/userTrades", {"symbol": symbol, "limit": 1000}, signed=True)
 
     def realized_since(self, symbol: str, position_side: str, start_ms: int) -> float:
         """某個代號、某一邊（LONG/SHORT）從 start_ms 起的已實現損益減手續費（USDT）。"""

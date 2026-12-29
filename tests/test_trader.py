@@ -112,6 +112,15 @@ class FakeExchange:
     def positions(self):
         return {k: v for k, v in self.pos.items() if v > 1e-12}
 
+    def position_amount(self, symbol, ps):
+        return self.pos.get((symbol, ps), 0.0)
+
+    def mark_price(self, symbol):
+        return self.px
+
+    def recent_trades(self, symbol):
+        return []
+
     def position_risk(self):
         """強平價：測試用 self.liq[(代號, 方向)] 設定（沒設就是 0 = 查不到）；補保證金後照數量往外推。"""
         liq = getattr(self, "liq", {})

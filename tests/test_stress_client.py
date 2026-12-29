@@ -148,6 +148,8 @@ class FakeBinance:
                 {"filterType": "MIN_NOTIONAL", "notional": "5"}]} for s in self.symbols]}
         if key == ("GET", "ticker/price"):
             return {"symbol": sym, "price": str(self.px[sym])} if self.status[sym] == "TRADING" else err(-1121, "Invalid symbol.")
+        if key == ("GET", "premiumIndex"):
+            return {"symbol": sym, "markPrice": str(self.px[sym])} if self.status[sym] == "TRADING" else err(-1121, "Invalid symbol.")
         if key == ("GET", "klines"):
             return self.klines(sym, q)
         if key == ("GET", "fundingRate"):
