@@ -83,7 +83,7 @@ def turnover_at(closed: pd.DataFrame, t: pd.Timestamp, bar: pd.Timedelta, days: 
     """訊號 K 線收盤（t）前 days 天的日均成交額（USDT），和交易程式 daily_turnover 一樣用 成交量 × 收盤價。"""
     n = int(pd.Timedelta(days=days) / bar)
     upto = closed[closed["time"] + bar <= t]
-    if len(upto) < n:
+    if len(upto) < int(pd.Timedelta(days=1) / bar):  # 不滿 days 天：有幾根算幾根、照樣除以 days（和 daily_turnover 一樣）；不到 1 天才回 None
         return None
     tail = upto.iloc[-n:]
     return float((tail["volume"] * tail["close"]).sum() / days)

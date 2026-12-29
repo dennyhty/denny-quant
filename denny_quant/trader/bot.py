@@ -757,9 +757,9 @@ class Trader:
                 vals = [rates[s] for s in self.symbols if s in rates]
                 share = (sum(v < 0 for v in vals) / len(vals)) if len(vals) >= 20 else None
                 self._breadth = (now, share, len(vals))
-            except Exception as e:  # 查不到不擋單
+            except Exception as e:  # 查不到不擋單；失敗也記 60 秒，同一輪好幾張空單不會各自再翻好幾頁（端點有次數限制）
                 print(time.strftime("%Y-%m-%d %H:%M:%S"), f"全市場資金費率查詢失敗，照做（{e}）", flush=True)
-                return None, 0
+                self._breadth = (now - 240, None, 0)
         return self._breadth[1], self._breadth[2]
 
     def _mark_skip(self, sig: Signal, kind: str, text: str) -> None:

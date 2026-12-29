@@ -2509,18 +2509,56 @@ def test_funding_rates_pages_back_until_8h_coins_are_covered(monkeypatch):
     assert rates == {"FASTUSDT": pytest.approx(-0.0003), "FOURUSDT": pytest.approx(0.0002),   # 每個幣取最新的一筆
                      "SLOWUSDT": pytest.approx(-0.0001), "OLDUSDT": pytest.approx(0.0001)}
     assert sess.calls[0] == ("GET", "/v1/fundingRate", {"limit": 1000})
-    assert sess.calls[1] == ("GET", "/v1/fundingRate", {"limit": 1000, "endTime": page1[0]["fundingTime"] - 1})
+    assert sess.calls[1] == ("GET", "/v1/fundingRate", {"limit": 1000, "endTime": page1[0]["fundingTime"]})
+
+
+def test_funding_rates_keeps_coins_settled_at_the_page_boundary(monkeypatch):
+    """幾百個幣同一刻結算，1000 筆剛好切在那一刻中間：同一刻剩下的幣在下一頁，不能跳過（審查者找到的漏洞）。"""
+    now = 1_800_000_000_000
+    page1 = _funding_rows(now, [("AUSDT", 4, "-0.0001")] + [(f"F{i}USDT", 1, "0.0001") for i in range(999)])
+    page2 = _funding_rows(now, [("BUSDT", 4, "-0.0002"), ("AUSDT", 4, "-0.0001"), ("CUSDT", 9.5, "0.0003")])
+    bmod, c, sess = _scripted([(200, page1), (200, page2)], monkeypatch)
+    monkeypatch.setattr(bmod.time, "time", lambda: now / 1000)
+    rates = c.funding_rates()
+    assert rates["BUSDT"] == pytest.approx(-0.0002) and rates["AUSDT"] == pytest.approx(-0.0001)
+    assert sess.calls[1][2]["endTime"] == int(now - 4 * 3_600_000)   # 含這一刻
+
+
+def test_funding_rates_rejects_truncated_reply(monkeypatch):
+    """該失敗的情況：回應不滿 1000 筆又還沒涵蓋 8 小時 = 被截掉了，不能拿來算全市場占比。"""
+    now = 1_800_000_000_000
+    bmod, c, _ = _scripted([(200, _funding_rows(now, [(f"F{i}USDT", 1, "-0.0001") for i in range(200)]))], monkeypatch)
+    monkeypatch.setattr(bmod.time, "time", lambda: now / 1000)
+    with pytest.raises(RuntimeError, match="沒有抓滿"):
+        c.funding_rates()
+
+
+def test_failed_market_funding_lookup_is_not_repeated_for_every_short(tmp_path):
+    calls = []
+
+    def boom():
+        calls.append(1)
+        raise RuntimeError("down")
+    tr, _ = _breadth_trader(tmp_path, {})
+    tr.data.funding_rates = boom
+    assert tr.market_neg_funding() == (None, 0) and tr.market_neg_funding() == (None, 0)
+    assert len(calls) == 1
 
 
 def test_funding_rates_raises_when_history_cannot_be_covered(monkeypatch):
     """該失敗的情況：每一頁都滿、卻一直翻不到 8 小時前 → 丟例外（上層查不到就不擋單），不能拿半套資料算占比。"""
     now = 1_800_000_000_000
-    full = _funding_rows(now, [("FASTUSDT", 1 + i * 0.0001, "0.0001") for i in range(1000)])
-    bmod, c, sess = _scripted([(200, full)] * bmod_pages(), monkeypatch)
+    pages = [_funding_rows(now, [("FASTUSDT", 0.5 * k + i * 0.0004, "0.0001") for i in range(1000)]) for k in range(bmod_pages())]
+    bmod, c, sess = _scripted([(200, pg) for pg in pages], monkeypatch)     # 每頁只往回半小時：6 頁才 3 小時
     monkeypatch.setattr(bmod.time, "time", lambda: now / 1000)
     with pytest.raises(RuntimeError, match="沒有抓滿"):
         c.funding_rates()
     assert len(sess.calls) == bmod_pages()
+    stuck = _funding_rows(now, [(f"F{i}USDT", 1, "0.0001") for i in range(1000)])   # 整頁同一刻：翻不動也要停
+    bmod, c, sess = _scripted([(200, stuck), (200, stuck)], monkeypatch)
+    with pytest.raises(RuntimeError, match="沒有抓滿"):
+        c.funding_rates()
+    assert len(sess.calls) == 2
 
 
 def bmod_pages():

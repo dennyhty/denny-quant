@@ -270,7 +270,9 @@ class BinanceFutures:
     def funding_rates(self) -> dict[str, float]:
         """全部合約最近一次已結算的資金費率。這個端點不給 symbol 時一次回最新的 1000 筆（所有幣混在一起、照時間排），
         結算間隔最長 8 小時，所以往回翻頁到涵蓋 FUNDING_SPAN 為止（平常 2 ~ 3 個請求；端點限 5 分鐘 500 次）。
-        翻不滿就丟例外：只拿到一部分的話，8 小時結算一次的幣會整批不見，全市場占比就算錯了。"""
+        翻不滿就丟例外：只拿到一部分的話，8 小時結算一次的幣會整批不見，全市場占比就算錯了。
+        下一頁的 endTime 用這一頁最舊的時間（含）：幾百個幣同一刻結算，1000 筆剛好切在中間時，同一刻剩下的要在下一頁拿到
+        （重複的沒關係，每個幣只留最新的）。不滿 1000 筆又還沒涵蓋到，就是回應被截掉了，一樣不能用。"""
         now = time.time() * 1000
         rows, end = [], None
         for _ in range(FUNDING_PAGES):
@@ -279,9 +281,11 @@ class BinanceFutures:
                 break
             rows += page
             oldest = min(int(x["fundingTime"]) for x in page)
-            if oldest <= now - FUNDING_SPAN or len(page) < 1000:
+            if oldest <= now - FUNDING_SPAN:
                 return _latest_settled(rows, now)
-            end = oldest - 1
+            if len(page) < 1000 or oldest == end:  # 被截掉，或整頁都是同一刻（翻不動）
+                break
+            end = oldest
         raise RuntimeError("已結算資金費率沒有抓滿 8 小時")
 
     # ---------- 帳戶推播的 listenKey（只要 API 金鑰，不簽名；由即時推送的執行緒呼叫） ----------
