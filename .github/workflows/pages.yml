@@ -214,6 +214,10 @@ jobs:
         with:
           name: site-full
           path: site
+      # 上傳完成不到 1 秒就去查，GitHub 的檔案清單有時還沒更新，會誤報「找不到 site-full」
+      # （2026-12-28 00:00Z、2026-12-29 10:37Z 各發生一次）。多等一下再發布。
+      - name: 等上傳的檔案在清單上出現
+        run: sleep 20
       - id: deployment
         uses: actions/deploy-pages@v4
         with:
