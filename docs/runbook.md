@@ -85,3 +85,26 @@ Telegram 和網站的鈴鐺會收到「BTC/USDT 4H 做多訊號 @ 價格」。�
 
 `delist_shadow.py`（公告現貨下架後做空；2026-12-23 起也有實盤 `delist_short`，用這份對照成交）也在每次網站部署時更新，結果在 `data/shadow/delist.json`。
 規則與判定標準見 reports/signals/report_delist_strict_20261223.md。
+
+## 7. M3 紙上記錄（不下單，每月跑一次）
+
+規則：`docs/prereg/paper_m3_20261231.md`。進場從 2027-01-01 UTC 起，第一次能跑是 2027 年 2 月初。
+**模型已凍結**（`research/paper_m3_model/`，2026-12-01 前的資料訓練一次）：不要重跑 `freeze`、不要改檔案或門檻，程式比對雜湊，對不上就拒絕執行。
+沒有任何自動排程，要有人每月跑。
+
+每月 3 號左右，在掛著專案資料夾的機器上（lightgbm 刻意不放 requirements）：
+
+```
+pip install -r requirements-dev.txt lightgbm==4.7.0
+python -m research.paper_m3 update    # 結算上個月，寫完順便印報告
+python -m research.paper_m3 report    # 只重印報告
+```
+
+- 第一次約 15 分鐘（要多抓 6 個月暖身資料），之後每月約 6 分鐘。只連幣安公開歷史檔（data.binance.vision 與它的 S3 檔案列表）。
+- 印 `not ready` = 當月官方資金費率檔（或其他檔）還沒出來，什麼都沒寫，隔幾天再跑。漏跑幾個月也沒關係，下次會依序補齊。
+- 某個幣一直沒有資金費率檔：確認不會再發布後用 `update --accept-missing`，該幣該月記「缺」、不交易。
+- 輸出在 `/mnt/project-files/paper_m3/`（`PAPER_M3_DIR` 可改，不能放 repo 的 web/、reports/、site/）：
+  `report.md`（繁中摘要與判定狀態）、`ledger.csv.gz`（每筆）、`state.json`、`pool/`、`pred/`、`raw/`（原始資料，不要改或刪）。
+- 月底進場、持有到下個月的單，資金費要等下個月的官方檔，先標 `pending`、不計入統計；碰到 100／270 天的判定月份時會顯示「待定」。
+- 出現「停止：已結算月份…」：重算和已寫的帳不同（原始資料或套件版本變了），不會寫入任何東西；先查原因，不要刪帳重算。
+- 停掉紙上記錄：不再跑即可。已有的結果留著。
