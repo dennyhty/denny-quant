@@ -134,3 +134,10 @@ def test_price_jump(monkeypatch):
     monkeypatch.setattr(ex, "load_bars", lambda s, iv="1h": d)
     assert es.price_jump("X", 40 * H, 60 * H)
     assert not es.price_jump("X", 0, 20 * H)
+
+
+def test_live_only_drops_dead_tail_but_keeps_short_quiet():
+    d = pd.DataFrame({"time": np.arange(100) * H, "volume": 1.0})
+    d.loc[10:12, "volume"] = 0      # 短暫沒成交：保留
+    d.loc[60:, "volume"] = 0        # 下架後的假 K：拿掉
+    assert list(es.live_only(d)["time"]) == list(np.arange(60) * H)

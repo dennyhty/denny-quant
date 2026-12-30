@@ -87,6 +87,37 @@ def get_json(url: str, params: dict | None = None, gap: float = 0.22):
     raise RuntimeError(f"{url} {params}: 重試失敗")
 
 
+# --- 只用真的有成交的 K 棒 -------------------------------------------------
+
+def live_only(d: pd.DataFrame | None, min_run: int = 24) -> pd.DataFrame | None:
+    """拿掉連續 min_run 根以上零成交的 K：合約下架後快取裡還有一路持平的假 K，不拿掉會被當成還在交易。"""
+    if d is None or d.empty:
+        return d
+    z = (d["volume"] <= 0).to_numpy()
+    if not z.any():
+        return d
+    run = np.cumsum(np.r_[True, z[1:] != z[:-1]])
+    size = np.bincount(run)[run]
+    return d[~(z & (size >= min_run))].reset_index(drop=True)
+
+
+def install_live() -> None:
+    """把 events_xsec 的行情和合約起訖換成只含有成交的部分（規格：標的要「當下正在交易」）。K1 重現用原版。"""
+    from functools import lru_cache
+    if getattr(ex, "_live", False):
+        return
+    bars0, meta0 = ex.load_bars, ex.meta
+    bars = lru_cache(None)(lambda s, iv="1h": live_only(bars0(s, iv)))
+    m = meta0().copy()
+    with ThreadPoolExecutor(12) as pool:
+        for s, d in zip(m.index, pool.map(bars, m.index)):
+            if len(d):
+                m.loc[s, ["start", "end"]] = int(d["time"].iat[0]), int(d["time"].iat[-1])
+            else:
+                m = m.drop(s)
+    ex.load_bars, ex.meta, ex._live = bars, lambda: m, True
+
+
 # --- 公告 -----------------------------------------------------------------
 
 def announcements() -> pd.DataFrame:
@@ -229,13 +260,14 @@ def cb_first(pid: str) -> dict:
         return {"t0": None}
     if day < Y2020:
         return {"t0": day, "pre2020": True}
-    h = cb_candles(pid, day, day + DAY - HOUR, 3600)
-    hour = min(x[0] for x in h) * 1000 if h else day
-    m = cb_candles(pid, hour, hour + HOUR - MIN, 60)
-    if not m:
-        return {"t0": hour, "no_1m": True}
-    first = min(m, key=lambda x: x[0])
-    return {"t0": first[0] * 1000, "px": first[4]}
+    # Coinbase 有時在上架日 00:00 回一根沒有任何 1 分 K 的假小時 K：往後找第一個有 1 分 K 的小時
+    hours = sorted(x[0] * 1000 for x in cb_candles(pid, day, day + 3 * DAY, 3600))
+    for hour in hours[:12]:
+        m = cb_candles(pid, hour, hour + HOUR - MIN, 60)
+        if m:
+            first = min(m, key=lambda x: x[0])
+            return {"t0": first[0] * 1000, "px": first[4]}
+    return {"t0": day, "no_1m": True}
 
 
 def fetch_coinbase() -> None:
@@ -315,8 +347,31 @@ def fetch_okx() -> None:
             print(f"  okx {i + 1}/{len(todo)}", flush=True)
 
 
+def fetch_prices() -> None:
+    """Bithumb、OKX 在 T0 那一小時的收盤價（美元），用來核對和幣安合約是不是同一個幣。"""
+    p = raw_dir() / "venue_px.json"
+    got = load(p, {})
+    okx = load(raw_dir() / "okx_first.json", {})
+    for i, f in okx.items():
+        if f["t0"] >= Y2020 and not f.get("older") and f"okx:{i}" not in got:
+            r = get_json("https://www.okx.com/api/v5/market/history-candles",
+                         {"instId": i, "bar": "1H", "after": f["t0"] // HOUR * HOUR + HOUR, "limit": 1})
+            got[f"okx:{i}"] = float(r["data"][0][4]) if r and r.get("data") else None
+    save(p, got)
+    for m, f in load(raw_dir() / "bithumb_first.json", {}).items():
+        if f.get("first_1m") and f"bithumb:{m}" not in got:
+            to = (pd.Timestamp(f["first_1m"]).floor("h") + pd.Timedelta(hours=10)).strftime("%Y-%m-%dT%H:%M:%S")  # 韓國時間 = UTC+9
+            a, b = (get_json("https://api.bithumb.com/v1/candles/minutes/60", {"market": x, "to": to, "count": 1}) for x in (m, "KRW-BTC"))
+            t = ms(f["first_1m"]) // HOUR * HOUR
+            d = ex.load_bars("BTCUSDT")
+            btc = d.loc[d["time"] == t, "close"]
+            got[f"bithumb:{m}"] = float(a[0]["trade_price"] / b[0]["trade_price"] * btc.iat[0]) if a and b and len(btc) else None
+    save(p, got)
+
+
 def fetch(what: str = "all") -> None:
-    jobs = {"bodies": lambda: bodies(wanted_bodies()), "coinbase": fetch_coinbase, "bithumb": fetch_bithumb, "okx": fetch_okx}
+    jobs = {"bodies": lambda: bodies(wanted_bodies()), "coinbase": fetch_coinbase, "bithumb": fetch_bithumb, "okx": fetch_okx,
+            "prices": fetch_prices}
     for k, fn in jobs.items():
         if what in ("all", k):
             fn()
@@ -376,7 +431,9 @@ def hack_events() -> pd.DataFrame:
             why.append("代號撞名：" + HACK_COLLISIONS[(r.name, r.base)])
         else:
             why.append("")
-    return d.assign(drop=why)
+    d = d.assign(drop=why)
+    d.loc[~d["drop"].str.match(r"$|代號撞名"), "description"] = ""   # 只留核對要看的敘述，檔案小
+    return d
 
 
 def upgrade_events(body: dict[str, str]) -> pd.DataFrame:
@@ -493,12 +550,31 @@ def price_ratio(base: str, t: int) -> float | None:
     return float(x.iat[0]) / mult if len(x) else None
 
 
+def check_same_coin(tables: dict) -> None:
+    """該交易所的價格和幣安合約差超過 2 倍 = 同代號的別的幣，整筆刪除。"""
+    venue_px = load(raw_dir() / "venue_px.json", {})
+    for venue in ("coinbase", "bithumb", "okx"):
+        d = tables[f"B_{venue}"]
+        d["px_ratio"] = np.nan
+        for r in d.itertuples():
+            if r.drop:
+                continue
+            here = r.px if venue == "coinbase" else venue_px.get(f"{venue}:{r.market}")
+            p = price_ratio(r.base, int(r.release))
+            if p and here:
+                ratio = float(here) / p
+                d.at[r.Index, "px_ratio"] = round(ratio, 3)
+                if not 0.5 <= ratio <= 2.0:
+                    d.at[r.Index, "drop"] = "價格和幣安合約差超過 2 倍（疑似同代號不同幣）"
+
+
 def event_files() -> dict[str, Path]:
     return {k: OUT / f"event_shorts2_events_{k}_{TAG}.csv" for k in
             ("A_hacks", "B_coinbase", "B_bithumb", "B_okx", "C_upgrade", "D_swap", "E_removal")}
 
 
 def clean() -> None:
+    install_live()
     OUT.mkdir(parents=True, exist_ok=True)
     body = load(raw_dir() / "bodies.json.gz", {})
     missing = [c for c in wanted_bodies() if c not in body]
@@ -506,17 +582,7 @@ def clean() -> None:
         raise RuntimeError(f"還有 {len(missing)} 則內文沒抓")
     tables = {"A_hacks": hack_events(), "B_coinbase": venue_events("coinbase"), "B_bithumb": venue_events("bithumb"),
               "B_okx": venue_events("okx"), "C_upgrade": upgrade_events(body), "D_swap": swap_events(), "E_removal": removal_events(body)}
-    # Coinbase 有第一根 1 分 K 的價格：和幣安合約差太多就是同代號的別的幣
-    cb = tables["B_coinbase"]
-    cb["px_ratio"] = np.nan
-    for r in cb.itertuples():
-        if not r.drop:
-            p = price_ratio(r.base, int(r.release))
-            if p:
-                ratio = float(r.px) / p
-                cb.at[r.Index, "px_ratio"] = round(ratio, 3)
-                if not 0.5 <= ratio <= 2.0:
-                    cb.at[r.Index, "drop"] = "價格和幣安合約差超過 2 倍（疑似同代號不同幣）"
+    check_same_coin(tables)
     for k, p in event_files().items():
         d = tables[k]
         d.to_csv(p, index=False)
@@ -768,6 +834,10 @@ def check() -> None:
     k1 = k1_table(ev)
     real = k1[(k1["src"] == "real") & (~k1["nofund"])]
     print(f"[2] K1：{len(real)} 筆、{real['ann'].nunique()} 群、平均 {real['r'].mean():+.4f}R；隨機 {mean_of(k1, 'random'):+.4f}、同時間 {mean_of(k1, 'market'):+.4f}", flush=True)
+    install_live()
+    k1 = k1_table(ev)
+    real = k1[(k1["src"] == "real") & (~k1["nofund"])]
+    print(f"[2] K1（拿掉下架後的假 K）：{len(real)} 筆、{real['ann'].nunique()} 群、平均 {real['r'].mean():+.4f}R；隨機 {mean_of(k1, 'random'):+.4f}、同時間 {mean_of(k1, 'market'):+.4f}", flush=True)
     cuts = [ms("2022-07-01"), ms("2024-07-01"), ms("2025-10-01")]
     restore_cmp = []
     for cut in cuts:
@@ -867,6 +937,7 @@ def one_summary(c: Cfg, tr: pd.DataFrame, nbs: list[tuple[str, pd.DataFrame]], b
 
 
 def run() -> None:
+    install_live()
     from research.candidates_common import vegas_book
     base = vegas_book()
     summ, gates, real_all, yearly = [], [], {}, []
