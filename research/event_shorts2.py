@@ -716,24 +716,34 @@ def run_config(c: Cfg, ev: pd.DataFrame, controls: bool = True, shift: bool = Fa
                 ev[col] = ev[col] + off
     ev = ev.sort_values(["tin", "base"])
     rows, last_exit = [], {}
+    n = {"清單事件": len(ev), "沒有滿 14 天的永續": 0, "30 天內有下架公告": 0, "同幣前一筆未出場": 0, "無法成交或資料未走完": 0}
     for _, r in ev.iterrows():
         base, t_ev, t_entry = r["base"], int(r["tev"]), int(r["tin"])
         syms = [s for s in ex.perp_syms(base, t_ev, 14 * DAY) if keep_symbol(s)]
         if not syms or base in NOT_TRADED:
+            n["沒有滿 14 天的永續"] += 1
             continue
         sym = syms[0]
-        if delist_between(base, t_ev - 30 * DAY, t_entry) or t_entry < last_exit.get(base, 0):
+        if delist_between(base, t_ev - 30 * DAY, t_entry):
+            n["30 天內有下架公告"] += 1
+            continue
+        if t_entry < last_exit.get(base, 0):
+            n["同幣前一筆未出場"] += 1
             continue
         x, _spec = one_trade(c, r, sym, t_entry)
         if not x:
+            n["無法成交或資料未走完"] += 1
             continue
         last_exit[base] = x["exit"]
         rows.append({**x, "src": "real", "sym": sym, "base": base, "release": t_ev, "ann": r["ann"],
                      "delist_during": delist_between(base, t_entry, x["exit"])})
     tr = pd.DataFrame(rows)
+    tr.attrs["funnel"] = {**n, "交易": len(tr)}
     if tr.empty or not controls:
         return tr
-    return pd.concat([tr, control_rows(c, tr, ev)], ignore_index=True)
+    out = pd.concat([tr, control_rows(c, tr, ev)], ignore_index=True)
+    out.attrs["funnel"] = tr.attrs["funnel"]
+    return out
 
 
 def shift_ms(name: str, ev: pd.DataFrame) -> np.ndarray:
@@ -940,10 +950,11 @@ def run() -> None:
     install_live()
     from research.candidates_common import vegas_book
     base = vegas_book()
-    summ, gates, real_all, yearly = [], [], {}, []
+    summ, gates, real_all, yearly, funnel = [], [], {}, [], []
     for c in MAIN:
         ev = events(c.src)
         tr = run_config(c, ev)
+        funnel.append({"config": c.name, **tr.attrs["funnel"], "有 1 分 K": int(tr.loc[tr["src"] == "real", "has1m"].sum()) if len(tr) else 0})
         nbs = [(nm, run_config(n, ev, controls=False)) for nm, n in neighbours(c)]
         jumps = []
         if c.name == "D1" and len(tr):  # 假跳空整筆排除（連同對照與鄰近）
@@ -975,6 +986,7 @@ def run() -> None:
     pd.DataFrame(summ).to_csv(OUT / f"event_shorts2_summary_{TAG}.csv", index=False)
     pd.DataFrame(yearly).to_csv(OUT / f"event_shorts2_yearly_{TAG}.csv", index=False)
     pd.DataFrame(over).to_csv(OUT / f"event_shorts2_b_overlap_{TAG}.csv", index=False)
+    pd.DataFrame(funnel).to_csv(OUT / f"event_shorts2_funnel_{TAG}.csv", index=False)
     (OUT / f"event_shorts2_gate_{TAG}.md").write_text("\n".join(gates), encoding="utf-8")
     print(pd.DataFrame(over).to_string(index=False))
 
