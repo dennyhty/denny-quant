@@ -4,6 +4,8 @@ python -m research.shortterm_1r_data side    # 前 30 名缺的 metrics／掛單
 python -m research.shortterm_1r_data low     # 排名 31～100 的幣池、5 分 K、溢價、資金費率 → data_cache/crypto_st_31_100/
 python -m research.shortterm_1r_data 1m      # 31～100 名有 P 訊號的日子抓 1 分 K
 python -m research.shortterm_1r_data fills   # 隨機 100 個 P1 成交抓逐筆成交做比對（要先跑過 research.shortterm_1r）
+python -m research.shortterm_1r_data b_side  # 第二輪樣本 B：31～100 名的持倉量／現貨／資金費率（補進 st1r_side/）
+python -m research.shortterm_1r_data dec     # 第二輪樣本 C：2026-12-01～28 → crypto_st_202612/
 
 寫到 ST1R_LOCAL（沒設就是資料快取根目錄）。已經有的檔案不重抓。下載重試後仍失敗會丟例外，404 才當作沒有資料。
 """
@@ -306,5 +308,190 @@ def fills() -> None:
           f"超過 10bp 滑價的比例 {(x > 10).mean():.0%}")
 
 
+# ---------------------------------------------------------------- 第二輪（M3）：31～100 名的持倉量／現貨／資金費率（樣本 B）
+
+def _side_frame(sym: str, kind: str) -> pd.DataFrame | None:
+    return m.read_csv(m.ROOT / SIDE / kind / f"{sym}.csv.gz")
+
+
+def _periods_in(d: pd.DataFrame | None, freq: str) -> set:
+    if d is None:
+        return set()
+    t = pd.to_datetime(d["time"], unit="ms")
+    if freq == "D":
+        g = t.dt.floor("D").value_counts()
+        return set(g[g >= 20].index.strftime("%Y-%m-%d"))
+    return set(t.dt.to_period("M").astype(str))
+
+
+def merge_jobs(kind: str, fn, jobs: dict[str, list], ex) -> None:
+    """和 run_jobs 同一種檔案格式，但已有的檔案是「補進缺的列」（原有的列一律保留）。"""
+    n = sum(map(len, jobs.values()))
+    print(f"{kind}：{len(jobs)} 個幣、{n} 個檔", flush=True)
+    done, miss, t0 = 0, 0, time.time()
+    for sym, items in sorted(jobs.items()):
+        got = list(ex.map(fn, [(sym, x) for x in items]))
+        new = [d for d in got if d is not None]
+        miss += len(got) - len(new)
+        path = m.ROOT / SIDE / kind / f"{sym}.csv.gz"
+        parts = [d for d in (_side_frame(sym, kind),) if d is not None] + new
+        if new or not path.exists():
+            d = pd.concat(parts, ignore_index=True).drop_duplicates("time", keep="first").sort_values("time") if parts else pd.DataFrame(columns=["time"])
+            save(d, path)
+        done += len(items)
+        if done // 5000 != (done - len(items)) // 5000:
+            print(f"  {kind} {done}/{n}，{(time.time() - t0) / 60:.1f} 分", flush=True)
+    print(f"{kind} 完成，404 {miss}，{(time.time() - t0) / 60:.1f} 分", flush=True)
+
+
+def b_side() -> None:
+    """樣本 B：幣池月份＋前 8 天的持倉量、幣池月與前一月的現貨、前後各一月的資金費率。不抓掛單深度。"""
+    pool = pd.read_csv(m.ROOT / LOW / "pool.csv")
+    days, months = need_periods(pool)
+    with ThreadPoolExecutor(WORKERS) as ex:
+        jobs = {}
+        for s, v in months.items():
+            after = {str(pd.Period(x, "M") + 1) for x in v}
+            need = {x for x in v | after if x <= cd.LAST}
+            need -= have_months(m.ROOT / "binance_funding" / f"{s}.csv.gz") | _periods_in(_side_frame(s, "funding"), "M")
+            if need:
+                jobs[s] = sorted(need)
+        merge_jobs("funding", funding_month, jobs, ex)
+        jobs = {s: sorted(set(v) - _spot_have(s) - _periods_in(_side_frame(s, "spot"), "M")) for s, v in months.items()}
+        merge_jobs("spot", spot_month, {s: v for s, v in jobs.items() if v}, ex)
+        jobs = {s: sorted(x for x in v - have_days(s, "metrics") - _periods_in(_side_frame(s, "metrics"), "D") if x >= "2022-12-01")
+                for s, v in days.items()}  # 測試期 2023 起；B 不拿來訓練
+        merge_jobs("metrics", metrics_day, {s: v for s, v in jobs.items() if v}, ex)
+
+
+# ---------------------------------------------------------------- 第二輪（M3）：2026-12（樣本 C），另外存，不動舊快取
+
+DEC = "crypto_st_202612"
+DEC_DAYS = [f"2026-12-{d:02d}" for d in range(1, 29)]
+
+
+def dec_pool() -> pd.DataFrame:
+    """和 pool.csv 同一規則（11 月成交額、排除美股／商品、前 30）。"""
+    from denny_quant.pit_universe import _load_table, membership
+    t = _load_table()
+    mem = membership(n=60, table=t)
+    mem = mem[mem["month"] == "2026-12"]
+    q = t[t["month"] == "2026-11"].set_index("symbol")["quote_volume"]
+    mem = mem.assign(q=mem["symbol"].map(q))
+    with ThreadPoolExecutor(8) as ex:
+        bad = {s for s, b in zip(mem["symbol"], ex.map(cd._stock, mem["symbol"])) if b}
+    print("排除的美股／商品：", sorted(bad))
+    mem = mem[~mem["symbol"].isin(bad)].sort_values("q", ascending=False).head(30)
+    assert len(mem) == 30
+    return mem.assign(rank=range(1, 31))[["month", "symbol", "rank"]].reset_index(drop=True)
+
+
+def _dec_bars(sym: str, ex) -> str:
+    """舊快取（到 11 月底）＋缺的 10、11 月月檔＋12 月日檔 → DEC/{sym}.npz（同樣格式）。"""
+    out = m.ROOT / DEC / f"{sym}.npz"
+    if out.exists():
+        return "cached"
+    keys = "tohlcqbp"
+    old = None
+    p = m.npz_path(sym, "crypto_st")
+    if p.exists():
+        z = np.load(p)
+        old = pd.DataFrame({k: z[k] for k in keys})
+    have = set() if old is None else set(m.month_of(old["t"].to_numpy()))
+    months = [x for x in ("2026-10", "2026-11") if x not in have]
+
+    def get(kind):
+        a = list(ex.map(lambda mo: klines(f"futures/um/monthly/{kind}/{sym}/5m/{sym}-5m-{mo}.zip"), months))
+        b = list(ex.map(lambda d: klines(f"futures/um/daily/{kind}/{sym}/5m/{sym}-5m-{d}.zip"), DEC_DAYS))
+        parts = [x for x in a + b if x is not None]
+        return (pd.concat(parts).drop_duplicates(0).sort_values(0) if parts else None), sum(x is None for x in b)
+
+    k, miss = get("klines")
+    pr, miss_p = get("premiumIndexKlines")
+    k = k[k[5] > 0]
+    new = pd.DataFrame({"t": k[0].to_numpy(np.int64)} | {n: k[c].to_numpy(np.float64) for n, c in zip("ohlcqb", (1, 2, 3, 4, 7, 10))})
+    new["p"] = pr.set_index(0)[4].reindex(new["t"]).to_numpy() if pr is not None else np.nan
+    d = new if old is None else pd.concat([old, new]).drop_duplicates("t", keep="first").sort_values("t")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(f"{sym}.tmp.npz")
+    np.savez_compressed(tmp, t=d["t"].to_numpy(np.int64), o=d["o"], h=d["h"], l=d["l"], c=d["c"],
+                        q=d["q"].astype(np.float32), b=d["b"].astype(np.float32), p=d["p"].astype(np.float32))
+    tmp.rename(out)
+    return f"{len(d)} 根，12 月缺日檔 {miss}、溢價缺 {miss_p}"
+
+
+def _spot_day(a):
+    sym, day = a
+    for s in spot_name(sym):
+        d = klines(f"spot/daily/klines/{s}/1h/{s}-1h-{day}.zip")
+        if d is not None:
+            return pd.DataFrame({"time": d[0].astype("int64"), "q": d[7], "b": d[10]})
+    return None
+
+
+def derive_funding(t: np.ndarray, p: np.ndarray, start: int, end: int, hours: int) -> pd.DataFrame:
+    """用 5 分溢價指數推算資金費率：F = [P + clamp(0.01% − P, ±0.05%)] × (N/8)，P = 結算區間（N 小時）內時間加權
+    （越後面越重）平均。這是推算值，不是交易所公布的數字（沒有各幣的上下限與特殊利率）。"""
+    step = hours * m.HOUR_MS
+    rows = []
+    for s in range(start - start % step + step, end + 1, step):
+        a, z = np.searchsorted(t, s - step), np.searchsorted(t, s)
+        x = p[a:z]
+        ok = np.isfinite(x)
+        if ok.sum() < hours * 6:
+            continue
+        w = np.arange(1, len(x) + 1)[ok]
+        avg = float(np.average(x[ok], weights=w))
+        rows.append((s, (avg + float(np.clip(1e-4 - avg, -5e-4, 5e-4))) * hours / 8))
+    return pd.DataFrame(rows, columns=["time", "rate"])
+
+
+def dec() -> None:
+    root = m.ROOT / DEC
+    root.mkdir(parents=True, exist_ok=True)
+    if not (root / "pool.csv").exists():
+        dec_pool().to_csv(root / "pool.csv", index=False)
+    pool = pd.read_csv(root / "pool.csv")
+    warm = list(pd.date_range("2026-11-23", "2026-11-30").strftime("%Y-%m-%d"))
+    check = []
+    with ThreadPoolExecutor(WORKERS) as ex:
+        for s in pool["symbol"]:
+            print(s, _dec_bars(s, ex), flush=True)
+            for kind, fn in (("metrics", metrics_day), ("depth", depth_day)):
+                if (root / kind / f"{s}.csv.gz").exists():
+                    continue
+                have = have_days(s, kind) | _periods_in(_side_frame(s, kind), "D")
+                got = [d for d in ex.map(fn, [(s, x) for x in [y for y in warm if y not in have] + DEC_DAYS]) if d is not None]
+                save(pd.concat(got).drop_duplicates("time").sort_values("time") if got else pd.DataFrame(columns=["time"]), root / kind / f"{s}.csv.gz")
+            if not (root / "spot" / f"{s}.csv.gz").exists():
+                got = []
+                if "2026-11" not in _spot_have(s) | _periods_in(_side_frame(s, "spot"), "M"):
+                    got.append(spot_month((s, "2026-11")))
+                got = [d for d in got + list(ex.map(_spot_day, [(s, x) for x in DEC_DAYS])) if d is not None]
+                save(pd.concat(got).drop_duplicates("time").sort_values("time") if got else pd.DataFrame(columns=["time"]), root / "spot" / f"{s}.csv.gz")
+            # 資金費率：11 月用實際月檔；12 月沒有公開檔案，用溢價指數推算（用 11 月核對推算誤差）
+            nov = [d for d in (m.read_csv(m.ROOT / x / f"{s}.csv.gz") for x in ("binance_funding", f"{SIDE}/funding")) if d is not None]
+            nov = pd.concat(nov) if nov else pd.DataFrame(columns=["time", "rate"])
+            nov = nov[(nov["time"] >= m.ms("2026-11-01")) & (nov["time"] < m.ms("2026-12-01"))]
+            if not len(nov):
+                got = funding_month((s, "2026-11"))
+                nov = got if got is not None else nov
+            nov = nov.assign(time=nov["time"].astype("int64") // 60_000 * 60_000).drop_duplicates("time").sort_values("time")
+            gap = nov["time"].diff().dropna()
+            hours = int(round(gap.iloc[-20:].median() / m.HOUR_MS)) if len(gap) else 8
+            real = funding_month((s, "2026-12"))
+            z = np.load(root / f"{s}.npz")
+            t, p = z["t"], z["p"].astype(float)
+            d_dec = real if real is not None else derive_funding(t, p, m.ms("2026-12-01") - 1, m.ms("2026-12-29"), hours)
+            test = derive_funding(t, p, m.ms("2026-11-01"), m.ms("2026-12-01") - m.HOUR_MS, hours).merge(nov, on="time", suffixes=("_est", ""))
+            check.append(test.assign(symbol=s, hours=hours, dec_source="實際" if real is not None else "推算", dec_n=len(d_dec)))
+            save(pd.concat([nov[["time", "rate"]], d_dec]).drop_duplicates("time").sort_values("time"), root / "funding" / f"{s}.csv.gz")
+    c = pd.concat(check)
+    c.to_csv(m.OUT / f"st1rm3_funding_check_{m.STAMP}.csv", index=False, float_format="%.8g")
+    err = (c["rate_est"] - c["rate"]) * 1e4
+    print(f"資金費率推算核對（11 月 {len(c)} 次結算）：平均絕對誤差 {err.abs().mean():.3f}bp、平均誤差 {err.mean():+.3f}bp、"
+          f"相關 {c['rate_est'].corr(c['rate']):.3f}；12 月來源 {c.groupby('symbol')['dec_source'].first().value_counts().to_dict()}")
+
+
 if __name__ == "__main__":
-    {"side": side, "low": low, "1m": one_minute, "fills": fills}[sys.argv[1]]()
+    {"side": side, "low": low, "1m": one_minute, "fills": fills, "b_side": b_side, "dec": dec}[sys.argv[1]]()

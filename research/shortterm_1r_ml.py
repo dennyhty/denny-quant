@@ -111,13 +111,14 @@ def segment_features(b, i: np.ndarray, data: dict, btc: pd.DataFrame) -> dict[st
     return out
 
 
-def symbol_features(sym: str, data: dict, btc: pd.DataFrame, members: dict) -> pd.DataFrame:
+def symbol_features(sym: str, data: dict, btc: pd.DataFrame, members: dict, end: int | None = None) -> pd.DataFrame:
+    end = m.END if end is None else end
     parts = []
     for s, b in enumerate(data["bars"]):
         i = np.flatnonzero(b.t % m.HOUR_MS == 0)
         i = i[i > 0]
         T = b.t[i]
-        ok = b.real[i] & b.real[i - 1] & np.isfinite(b.atr[i - 1]) & (T >= m.START) & (T + m.CAP["M1"] * STEP <= m.END)
+        ok = b.real[i] & b.real[i - 1] & np.isfinite(b.atr[i - 1]) & (T >= m.START) & (T + m.CAP["M1"] * STEP <= end)
         ok &= m.in_pool(sym, T, members)
         i = i[ok]
         if not len(i):
@@ -146,20 +147,21 @@ def feature_frame(coins: dict, members: dict) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- 標籤與滾動訓練
 
-def symbol_labels(sym: str, bars: list, rows: pd.DataFrame, fund) -> dict:
+def symbol_labels(sym: str, bars: list, rows: pd.DataFrame, fund, models=MODELS, slip: float | None = None, end: int | None = None) -> dict:
     """每個樣本、每個模型、多空各模擬一次。回傳欄位 y_{cfg}_{side}（淨賺=1）、x_…（出場時間）、r_…。"""
     out = pd.DataFrame(index=rows.index)
-    for cfg in MODELS:
+    end = m.END if end is None else end
+    for cfg in models:
         for side in (1, -1):
             y, te, r = (pd.Series(np.nan, index=rows.index) for _ in range(3))
             for s, g in rows.groupby("seg"):
                 b = bars[s]
-                g = g[g["t"] + m.CAP[cfg] * STEP <= m.END]
+                g = g[g["t"] + m.CAP[cfg] * STEP <= end]
                 if not len(g):
                     continue
                 c = pd.DataFrame({"i": g["i"].to_numpy(), "x": g["i"].to_numpy() + m.CAP[cfg], "side": side,
                                   "d": m.stop_dist(cfg, g["atr_exact"])})
-                tr = m.simulate(b, sym, c, fund, m.slip_of(cfg, sym))
+                tr = m.simulate(b, sym, c, fund, m.slip_of(cfg, sym) if slip is None else slip)
                 y[g.index], te[g.index], r[g.index] = (tr["net_bp"] > 0).to_numpy(float), tr["t_exit"].to_numpy(), tr["r_net"].to_numpy()
             out[f"y_{cfg}_{side}"], out[f"x_{cfg}_{side}"], out[f"r_{cfg}_{side}"] = y, te, r
     return out
@@ -170,17 +172,28 @@ def train_mask(t_exit: np.ndarray, qstart: int) -> np.ndarray:
 
 
 def walk_forward(f: pd.DataFrame, labels: dict, quarters=QUARTERS, rounds: int = 400, min_leaf: int = 2000,
-                 shuffle_seed: int | None = None, log: str = "") -> dict[int, np.ndarray]:
-    """labels = {side: (y, t_exit)}（y 可含 NaN = 沒有標籤）。回傳 {side: 每列的樣本外預測機率}。"""
+                 shuffle_seed: int | None = None, log: str = "", features: list | None = None, seed: int = 1,
+                 extra: pd.DataFrame | None = None, periods: list | None = None, models: list | None = None):
+    """labels = {side: (y, t_exit)}（y 可含 NaN = 沒有標籤）。回傳 {side: 每列的樣本外預測機率}。
+
+    extra：另一批只預測、不訓練的列；給了就回傳 (pred, extra 的 pred)。periods = [(開始毫秒, 結束毫秒)] 取代 quarters。
+    models：傳 list 進來會收下每個訓練好的模型。
+    """
     import lightgbm as lgb
-    X = f[FEATURES].to_numpy(np.float32)
+    features = FEATURES if features is None else features
+    X = f[features].to_numpy(np.float32)
     t = f["t"].to_numpy()
     pred = {s: np.full(len(f), np.nan) for s in labels}
-    for n, q in enumerate(quarters):
-        p = pd.Period(q, "Q")
-        a, z = m.ms(str(p.start_time.date())), m.ms(str((p + 1).start_time.date()))
+    if extra is not None:
+        Xe, te_ = extra[features].to_numpy(np.float32), extra["t"].to_numpy()
+        pred_e = {s: np.full(len(extra), np.nan) for s in labels}
+    if periods is None:
+        periods = [(m.ms(str(p.start_time.date())), m.ms(str((p + 1).start_time.date()))) for p in (pd.Period(q, "Q") for q in quarters)]
+    for n, (a, z) in enumerate(periods):
+        q = str(pd.Timestamp(a, unit="ms").to_period("Q"))
         test = (t >= a) & (t < z)
-        if not test.any():
+        test_e = None if extra is None else (te_ >= a) & (te_ < z)
+        if not test.any() and (test_e is None or not test_e.any()):
             continue
         for side, (y, t_exit) in labels.items():
             y = np.asarray(y, float)
@@ -189,12 +202,17 @@ def walk_forward(f: pd.DataFrame, labels: dict, quarters=QUARTERS, rounds: int =
             target = y[tr]
             if shuffle_seed is not None:
                 target = np.random.default_rng([shuffle_seed, n, side + 1]).permutation(target)
-            model = lgb.train(PARAMS | {"min_data_in_leaf": min_leaf}, lgb.Dataset(X[tr], label=target, feature_name=FEATURES),
+            model = lgb.train(PARAMS | {"min_data_in_leaf": min_leaf, "seed": seed}, lgb.Dataset(X[tr], label=target, feature_name=features),
                               num_boost_round=rounds)
-            pred[side][test] = model.predict(X[test])
+            if test.any():
+                pred[side][test] = model.predict(X[test])
+            if test_e is not None and test_e.any():
+                pred_e[side][test_e] = model.predict(Xe[test_e])
+            if models is not None:
+                models.append(model)
         if log:
             print(log, q, "train", len(tr), "test", int(test.sum()), flush=True)
-    return pred
+    return pred if extra is None else (pred, pred_e)
 
 
 def choose(p_long: np.ndarray, p_short: np.ndarray, be: np.ndarray, margin: float) -> np.ndarray:
@@ -210,15 +228,15 @@ def auc(y: np.ndarray, p: np.ndarray) -> float:
     return float((r[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * (len(y) - n1)))
 
 
-def trade(f: pd.DataFrame, side: np.ndarray, cfg: str, coins: dict) -> pd.DataFrame:
+def trade(f: pd.DataFrame, side: np.ndarray, cfg: str, coins: dict, slip: float | None = None, end: int | None = None) -> pd.DataFrame:
     """side != 0 的樣本照規則模擬，同一幣同時一張。"""
-    k = np.flatnonzero((side != 0) & (f["t"].to_numpy() + m.CAP[cfg] * STEP <= m.END))
+    k = np.flatnonzero((side != 0) & (f["t"].to_numpy() + m.CAP[cfg] * STEP <= (m.END if end is None else end)))
     c = f.iloc[k][["symbol", "seg", "i", "atr_exact"]].assign(side=side[k])
     parts = []
     for (sym, s), g in c.groupby(["symbol", "seg"]):
         cand = pd.DataFrame({"i": g["i"].to_numpy(), "x": g["i"].to_numpy() + m.CAP[cfg], "side": g["side"].to_numpy(),
                              "d": m.stop_dist(cfg, g["atr_exact"])})
-        parts.append(m.simulate(coins[sym]["bars"][s], sym, cand, coins[sym]["fund"], m.slip_of(cfg, sym)))
+        parts.append(m.simulate(coins[sym]["bars"][s], sym, cand, coins[sym]["fund"], m.slip_of(cfg, sym) if slip is None else slip))
     return m.one_at_a_time(m.concat(parts))
 
 

@@ -418,11 +418,12 @@ def run_p(sym: str, members: dict, fund) -> dict[str, tuple[pd.DataFrame, int]]:
 
 # ---------------------------------------------------------------- 對照
 
-def controls(cfg: str, tr: pd.DataFrame, sym: str, fund, seed: int) -> list[pd.DataFrame]:
+def controls(cfg: str, tr: pd.DataFrame, sym: str, fund, seed: int, sub: str | None = None, slip: float | None = None) -> list[pd.DataFrame]:
     """每筆 5 次。一：同幣同進場時間、方向隨機；二：同幣同方向、同一時刻換成前後 30 天內隨機一天。
     d 與時間上限照原設定；W、P 的對照二、W 的對照一用市價進場。"""
     rng = np.random.default_rng(seed)
-    sub = "crypto_st_31_100" if cfg[0] == "P" else "crypto_st"
+    sub = sub or ("crypto_st_31_100" if cfg[0] == "P" else "crypto_st")
+    slip = slip_of(cfg, sym) if slip is None else slip
     m1 = load_1m(sym) if cfg[0] == "P" else None
     base = tr.loc[tr.index.repeat(5), ["t_in", "side", "d"]].reset_index(drop=True)
     one = base.assign(side=rng.choice([-1, 1], len(base)))
@@ -445,7 +446,7 @@ def controls(cfg: str, tr: pd.DataFrame, sym: str, fund, seed: int) -> list[pd.D
             c = d[ok].assign(i=i[ok], x=i[ok] + CAP[cfg]).reset_index(drop=True)
             if cfg[0] == "P" and k == 0 and len(c):  # 同一進場時間 → 同一個成交價
                 c = pd.concat([c, minute_entry(b, c["i"].to_numpy(np.int64), m1)], axis=1).dropna(subset=["entry"])
-            r = simulate(b, sym, c.drop(columns="t_in"), fund, slip_of(cfg, sym), tp_on=cfg != "P2")
+            r = simulate(b, sym, c.drop(columns="t_in"), fund, slip, tp_on=cfg != "P2")
             if len(r):
                 parts.append(r)
         out.append(pd.concat(parts, ignore_index=True) if parts else pd.DataFrame())
