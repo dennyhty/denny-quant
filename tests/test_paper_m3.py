@@ -174,8 +174,189 @@ def test_one_coin_without_funding_blocks_unless_accepted(tmp_path):
     assert run(root, "2027-01", Gap()) == []
     assert run(root, "2027-01", Gap(), accept_missing=True) == ["2027-01"]
     assert "C1USDT" not in set(p.read_ledger(root)["symbol"])
-    assert p.read_state(root)["coverage"]["2027-01"]["missing_funding"] == ["C1USDT"]
+    assert list(p.read_state(root)["coverage"]["2027-01"]["missing"]) == ["C1USDT"]
     assert "C1USDT" in p.render(p.read_state(root), p.read_ledger(root))
+
+
+# ---------------------------------------------------------------- 缺檔
+
+def patched(fn, **kw):
+    """fn(資料, 代號, 月, 種類) -> 資料。"""
+    class S(Source):
+        def get(self, sym, month, kind):
+            return fn(super().get(sym, month, kind), sym, month, kind)
+    return S(**kw)
+
+
+def gone(d):
+    return {k: v[:0] for k, v in d.items()}
+
+
+def drop_file(coin, month, kind):
+    return patched(lambda d, s, mo, k: gone(d) if (s, mo, k) == (coin, month, kind) else d)
+
+
+GAPS = {"monthly klines": drop_file("C1USDT", "2027-01", "bars"),
+        "premiumIndex": patched(lambda d, s, mo, k: d | {"p": d["p"] * np.nan} if (s, mo, k) == ("C1USDT", "2027-01", "bars") else d),
+        "fundingRate": drop_file("C1USDT", "2027-01", "funding"),
+        "daily klines": drop_file("C1USDT", "2027-02", "head")}
+
+
+@pytest.mark.parametrize("name", list(GAPS))
+def test_any_pool_coin_missing_a_file_blocks_unless_accepted(tmp_path, capsys, name):
+    root = make_root(tmp_path)
+    assert run(root, "2027-01", GAPS[name]) == []
+    out = capsys.readouterr().out
+    assert "not ready" in out and "C1USDT" in out and name in out
+    assert not (root / "raw").exists() and not (root / "state.json").exists()
+    assert run(root, "2027-01") == ["2027-01"]  # 檔案出來後照常，空檔沒有被存下來
+    assert "C1USDT" in set(p.read_ledger(root)["symbol"])
+
+    other = make_root(tmp_path / "accepted")
+    assert run(other, "2027-01", GAPS[name], accept_missing=True) == ["2027-01"]
+    missing = p.read_state(other)["coverage"]["2027-01"]["missing"]
+    assert list(missing) == ["C1USDT"] and any(name in x for x in missing["C1USDT"])
+    assert "C1USDT" not in set(p.read_ledger(other)["symbol"])
+    text = p.render(p.read_state(other), p.read_ledger(other))
+    assert "缺" in text and "C1USDT" in text and name in text
+    assert run(other, "2027-02") == ["2027-02"]  # 接受過的缺檔是定案，之後檔案冒出來也不改舊月份
+    assert not ((p.read_ledger(other)["symbol"] == "C1USDT") & (p.read_ledger(other)["month"] == "2027-01")).any()
+
+
+def test_coin_delisted_mid_month_is_not_a_missing_file(tmp_path):
+    cut = m.ms("2027-01-15")
+
+    def f(d, s, mo, k):
+        if s != "C1USDT" or k not in ("bars", "head"):
+            return d
+        return {x: v[d["t"] < cut] for x, v in d.items()}
+
+    root = make_root(tmp_path)
+    assert run(root, "2027-01", patched(f)) == ["2027-01"]
+    assert p.read_state(root)["coverage"]["2027-01"]["missing"] == {}
+    led = p.read_ledger(root)
+    assert (led["symbol"] == "C1USDT").any() and led.loc[led["symbol"] == "C1USDT", "t_exit"].max() <= cut
+
+
+def test_coverage_is_per_coin_and_kind(tmp_path):
+    half = m.ms("2027-01-21")
+
+    def f(d, s, mo, k):
+        if s == "C1USDT" and k.startswith("spot"):
+            return gone(d)  # 沒有現貨市場
+        if s == "C2USDT" and (mo, k) == ("2027-01", "spot"):
+            return gone(d)
+        if s == "C3USDT" and (mo, k) in (("2027-01", "metrics"), ("2027-01", "depth")):
+            return {x: v[d["time"] < half] for x, v in d.items()}
+        if s == "C4USDT" and (mo, k) == ("2027-01", "bars"):
+            return d | {"p": np.where(d["t"] < half, d["p"], np.nan)}
+        return d
+
+    root = make_root(tmp_path)
+    assert run(root, "2027-01", patched(f)) == ["2027-01"]
+    c = p.read_state(root)["coverage"]["2027-01"]
+    assert c["no_spot"] == ["C1USDT"]
+    assert c["gaps"] == {"metrics": {"C3USDT": 11}, "depth": {"C3USDT": 11}, "spot": {"C2USDT": 31}, "premium": {"C4USDT": 11}}
+    text = p.render(p.read_state(root), p.read_ledger(root))
+    assert "C3USDT 11 天" in text and "C2USDT 31 天" in text and "C4USDT 11 天" in text
+
+
+@pytest.mark.parametrize("kind", ["metrics", "depth"])
+def test_metrics_or_depth_missing_for_most_coins_is_not_ready(tmp_path, capsys, kind):
+    src = patched(lambda d, s, mo, k: gone(d) if s in COINS[:4] and (mo, k) == ("2027-01", kind) else d)
+    root = make_root(tmp_path)
+    assert run(root, "2027-01", src) == []
+    out = capsys.readouterr().out
+    assert "not ready" in out and kind in out
+    assert not (root / "raw").exists() and not (root / "state.json").exists()
+    assert run(root, "2027-01", src, accept_missing=True) == ["2027-01"]
+
+
+# ---------------------------------------------------------------- 跨月的單、幣離開幣池
+
+def leave_pool(tmp_path):
+    root = make_root(tmp_path)
+    run(root, "2027-01")
+    led = p.read_ledger(root)
+    coin = led[led["pending"] & (led["book"] == "all")]["symbol"].iloc[0]
+    path = root / "pool" / "2027-02.csv"
+    pool = pd.read_csv(path)
+    pool[pool["symbol"] != coin].to_csv(path, index=False)
+    return root, coin
+
+
+def january(root, coin):
+    led = p.read_ledger(root)
+    return led[(led["month"] == "2027-01") & (led["symbol"] == coin) & (led["t_exit"] >= FEB)]
+
+
+def test_pending_trade_of_coin_that_left_the_pool_waits_for_its_funding(tmp_path, capsys):
+    root, coin = leave_pool(tmp_path)
+    assert run(root, "2027-02", drop_file(coin, "2027-02", "funding")) == ["2027-02"]
+    out = capsys.readouterr().out
+    assert coin in out and "pending" in out
+    x = january(root, coin)
+    assert len(x) and x["pending"].all() and x["r_net"].isna().all()
+    assert coin in p.render(p.read_state(root), p.read_ledger(root))
+    run(root, "2027-02")  # 檔案出來了，沒有新月份也要補上
+    x = january(root, coin)
+    assert not x["pending"].any() and x["r_net"].notna().all() and (x["fund_bp"] != 0).all()
+
+
+def test_pending_trade_funding_can_be_accepted_as_missing(tmp_path):
+    root, coin = leave_pool(tmp_path)
+    src = drop_file(coin, "2027-02", "funding")
+    assert run(root, "2027-02", src, accept_missing=True) == ["2027-02"]
+    assert not january(root, coin)["pending"].any()
+    assert p.read_state(root)["accepted_next_funding"] == [["2027-01", coin]]
+    before = p.read_ledger(root)
+    april = patched(lambda d, s, mo, k: {"t": np.array([T1]), **{x: np.array([100.0]) for x in "ohlcqbp"}}
+                    if (s, mo, k) == ("BTCUSDT", "2027-04", "head") else d)
+    assert run(root, "2027-03", april, accept_missing=True) == ["2027-03"]  # 重算整本帳；之後冒出來的檔不改舊單
+    old = before[(before["month"] == "2027-01") & (before["symbol"] == coin) & (before["t_exit"] >= FEB)]
+    pd.testing.assert_frame_equal(january(root, coin).reset_index(drop=True), old.reset_index(drop=True))
+
+
+# ---------------------------------------------------------------- 程式改動、帳或原始資料不見
+
+def test_changed_source_files_warn_in_report(tmp_path, monkeypatch, capsys):
+    assert set(p.source_hashes()) == set(p.SOURCES)
+    root = make_root(tmp_path)
+    run(root, "2027-01")
+    assert "警告" not in p.render(p.read_state(root), p.read_ledger(root))
+    real = p.source_hashes()
+    monkeypatch.setattr(p, "source_hashes", lambda: real | {"research/shortterm_1r.py": "x"})
+    assert run(root, "2027-02") == ["2027-02"]
+    assert "research/shortterm_1r.py" in capsys.readouterr().out
+    text = p.render(p.read_state(root), p.read_ledger(root))
+    assert "警告" in text.split("## ")[0] and "research/shortterm_1r.py" in text.split("## ")[0]
+
+
+def cut_ledger(root):
+    p.read_ledger(root).iloc[1:].to_csv(root / "ledger.csv.gz", index=False)
+
+
+def cut_raw(root):
+    path = root / "raw" / "2027-01" / "C0USDT.npz"
+    with np.load(path) as z:
+        d = {k: z[k] for k in z.files if not k.startswith("funding|")}
+    np.savez_compressed(path, **d)
+
+
+@pytest.mark.parametrize("damage", [lambda r: (r / "ledger.csv.gz").unlink(), cut_ledger,
+                                    lambda r: (r / "raw" / "2027-01" / "C0USDT.npz").unlink(), cut_raw,
+                                    lambda r: (r / "pool" / "2027-01.csv").unlink()])
+def test_missing_ledger_or_raw_is_refused_not_rebuilt(tmp_path, damage):
+    root = make_root(tmp_path)
+    run(root, "2027-01")
+    damage(root)
+    snapshot = lambda: {str(x): x.read_bytes() for x in root.rglob("*") if x.is_file()}
+    before = snapshot()
+    with pytest.raises(SystemExit, match="停止"):
+        run(root, "2027-02")
+    with pytest.raises(SystemExit, match="停止"):
+        p.report(root)
+    assert snapshot() == before
 
 
 def test_no_lookahead():
