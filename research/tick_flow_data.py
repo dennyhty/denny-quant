@@ -232,7 +232,7 @@ def resort(sym: str, month: str) -> str:
 
 
 def check() -> list[tuple[str, str]]:
-    """找出根的順序不遞增（原始檔亂序）或沒彙整成功的幣月。ALPACAUSDT 2025-05 官方沒有檔案。"""
+    """找出根的順序不遞增（原始檔亂序）或沒彙整成功的幣月。"""
     bad = []
     for s, mo in pool_months():
         p = LOCAL / "ticks" / f"{s}_{mo}.npz"
@@ -362,9 +362,10 @@ if __name__ == "__main__":
         oi()
     else:  # fix：補亂序的月檔
         for x in check():
-            if x == ("ALPACAUSDT", "2025-05"):
-                continue
-            print(resort(*x), flush=True)
+            try:
+                print(resort(*x), flush=True)
+            except (requests.HTTPError, ValueError) as e:  # 官方沒有檔案、或內容無法解析：當缺資料
+                print(*x, "當缺資料", repr(e)[:80], flush=True)
         with ProcessPoolExecutor(6) as ex:
             for r in ex.map(repair, pool_months(1), chunksize=4):
                 if r:

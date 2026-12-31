@@ -1,0 +1,3 @@
+group,cfg,family,n,verdict,failed,skipped,only_corr_missing,family_p,raw_p,r_net,nb1,nb2
+LS|4h,LS|4h|2,2,4477,FAIL 未通過：家族 p 值、前後兩半 > 0、平均贏過每個對照、滑價加倍後 > 0、參數高原、拿掉前 5 大幣後 > 0、拿掉最好的一年後 > 0、拿掉最好的 5 個出場日後 > 0（另有未執行的檢查，結論也不完整 incomplete）,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,baseline_corr,False,1,0.57735,-0.005056,0.0046771,-0.024334
+CD|4h,CD|4h|2,2,7288,FAIL 未通過：家族 p 值、前後兩半 > 0（另有未執行的檢查，結論也不完整 incomplete）,family_p halves,baseline_corr,False,0.36928,0.18464,0.056483,0.032806,0.079047
