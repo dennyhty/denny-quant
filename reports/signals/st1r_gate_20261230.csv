@@ -1,0 +1,11 @@
+cfg,verdict,failed,vegas_corr,other_checks_pass,family_trials,family_p,single_p,p_limit,clusters,drop_top5_coins,drop_best_year,drop_best_days,drop_one_coin
+M1,不過,family_p double_slippage,未算,False,2,0.11179,0.055896,0.0125,47,0.012406,0.011549,0.011659,
+M2,不過,family_p halves double_slippage,未算,False,2,0.55963,0.27982,0.0125,47,0.0037822,0.0020884,0.0017582,
+P1,不過,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,未算,False,37,1,0.72677,0.025,59,-0.016483,-0.023037,-0.032438,
+P2,不過,family_p halves double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,未算,False,37,1,0.32743,0.025,59,-0.0022629,-0.012149,-0.031683,
+W1,不過,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,未算,False,20,1,1,0.025,59,-0.12,-0.11749,-0.12143,
+W2,不過,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,未算,False,20,1,1,0.025,59,-0.18757,-0.19789,-0.19964,
+N1,不過,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,未算,False,22,1,0.82216,0.025,59,,-0.1043,-0.073443,BTCUSDT:+0.0049 ETHUSDT:-0.0549 SOLUSDT:-0.0765
+N2,不過,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,未算,False,22,1,0.99985,0.025,59,,-0.21888,-0.19412,BTCUSDT:-0.2143 ETHUSDT:-0.1578 SOLUSDT:-0.1245
+L1,不過,family_p halves double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,未算,False,3,1,0.43615,0.025,59,-0.0066658,-0.0041639,-0.011432,
+D1,不過,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,未算,False,3,1,1,0.0125,47,-0.08952,-0.088171,-0.091344,

@@ -1,0 +1,7 @@
+sample,model,auc,n_signals,n_trades,win,gross_r,cost_r,r_net
+A,real,0.53244,67083,24034,0.55659,0.12415,0.051132,0.073021
+A,shuffled_same_threshold,0.51656,0,0,,,,
+A,shuffled_top_matched,0.51656,67083,28136,0.49239,-3.9608e-05,0.046148,-0.046188
+B,real,0.52815,139052,50936,0.5511,0.11787,0.065559,0.052309
+B,shuffled_same_threshold,0.51609,0,0,,,,
+B,shuffled_top_matched,0.51609,139052,56881,0.48983,-0.0037567,0.054827,-0.058584
