@@ -1,0 +1,163 @@
+release,base,ann,start,end,title,perp14
+1601003369735,NEO,397f3b7145a84df88e61ed364c91b87a,0,0,Binance Loans Adds NEO as a Borrowable Asset,True
+1601289141338,ONT,809049c0179944c386f51fb2784b5556,0,0,Binance Loans Adds ONT & JST as Borrowable Assets,True
+1601374507888,SXP,3c87d668c22d4e6aa07281765a77b5e6,0,0,Binance Loans Adds SXP as a Borrowable Asset,True
+1601633772805,STORJ,b5196298909b47508d1deded33d9bf11,0,0,Binance Loans Adds STORJ as a Borrowable Asset,True
+1603184636193,FLM,49e581c3fa434f9bb244a9923ff05718,0,0,"Binance Loans Adds LINK, UNI & FLM as Borrowable Assets",True
+1603184636193,LINK,49e581c3fa434f9bb244a9923ff05718,0,0,"Binance Loans Adds LINK, UNI & FLM as Borrowable Assets",True
+1603184636193,UNI,49e581c3fa434f9bb244a9923ff05718,0,0,"Binance Loans Adds LINK, UNI & FLM as Borrowable Assets",True
+1604054352693,BCH,f4b2b3e4ba284c6cb41a179d4f840284,0,0,Binance Loans Adds CTK as a Borrowable Asset and Removes BCH as Collateral Options,True
+1604401206877,KAVA,14e156821fc144e7906376cf89c24fe8,0,0,Binance Loans Adds KAVA as a Borrowable Asset,True
+1605775321846,DASH,99e50148eaaf4a53ac90af3cfa3433a4,0,0,"Binance Loans Adds EUR, DASH as Borrowable Assets, and DAI as Collateral",True
+1606296142755,XRP,17a4bf04480d40c5983b873e14d27311,0,0,Binance Loans Adds XRP & ZEN as Borrowable Assets,True
+1608025610519,DOT,2bd4bc7abfa44b088beac130ba995c4e,0,0,"Binance Loans Adds Borrowable Assets CHZ, DOT, LTC and Collateral Assets DOT, USDT",True
+1608025610519,LTC,2bd4bc7abfa44b088beac130ba995c4e,0,0,"Binance Loans Adds Borrowable Assets CHZ, DOT, LTC and Collateral Assets DOT, USDT",True
+1608795433080,TRX,d60a290478604ed0918eee240840641f,0,0,"Binance Loans Adds Borrowable Assets BTS, GRT, NBS, TRX and XMR",True
+1608795433080,XMR,d60a290478604ed0918eee240840641f,0,0,"Binance Loans Adds Borrowable Assets BTS, GRT, NBS, TRX and XMR",True
+1617954850659,DOGE,84233c7964dc443181f4ac29eb8693d6,0,0,"Binance Loans Adds DOGE & THETA as Borrowable Assets, Launches Loan Renewal Feature",True
+1617954850659,THETA,84233c7964dc443181f4ac29eb8693d6,0,0,"Binance Loans Adds DOGE & THETA as Borrowable Assets, Launches Loan Renewal Feature",True
+1618473256083,AAVE,d6e1cdc9365c43c4be0ad517dac9ee7b,0,0,Binance Loans Adds Borrowable Assets AAVE & XLM,True
+1618473256083,XLM,d6e1cdc9365c43c4be0ad517dac9ee7b,0,0,Binance Loans Adds Borrowable Assets AAVE & XLM,True
+1620896777506,ETC,6a7f4348114c4707811416803c5a0062,0,0,"Binance Loans Adds Borrowable Assets BAKE, ETC and SUSHI",True
+1620896777506,SUSHI,6a7f4348114c4707811416803c5a0062,0,0,"Binance Loans Adds Borrowable Assets BAKE, ETC and SUSHI",True
+1622110854076,COMP,56998607414b4f7b853e3feab9f32396,0,0,"Binance Loans Adds Borrowable Assets CRV & COMP, Launches BUSD & USDT Promotion",True
+1622110854076,CRV,56998607414b4f7b853e3feab9f32396,0,0,"Binance Loans Adds Borrowable Assets CRV & COMP, Launches BUSD & USDT Promotion",True
+1623055606099,BAL,b0118d5aa22b4538b47a5bc6c31edf17,0,0,Binance Loans Adds Borrowable Assets BAL & VET,True
+1623055606099,VET,b0118d5aa22b4538b47a5bc6c31edf17,0,0,Binance Loans Adds Borrowable Assets BAL & VET,True
+1624011240167,MATIC,20844908f5b44c5e85ac89d1131b4852,0,0,"Binance Loans Adds Borrowable Assets MATIC & SOL, Launches BUSD & USDT Promotion",True
+1624011240167,SOL,20844908f5b44c5e85ac89d1131b4852,0,0,"Binance Loans Adds Borrowable Assets MATIC & SOL, Launches BUSD & USDT Promotion",True
+1624360034297,EOS,3a0ac7d041a64229bfdd4ff83629eb60,0,0,Binance Loans Adds Borrowable Assets EOS & KSM,True
+1624360034297,KSM,3a0ac7d041a64229bfdd4ff83629eb60,0,0,Binance Loans Adds Borrowable Assets EOS & KSM,True
+1625033809116,KNC,e4bba8f4b63143c49020791f63c7a494,0,0,"Binance Loans Adds Borrowable Assets KNC & MANA, Extends BUSD & USDT Promotion",True
+1625033809116,MANA,e4bba8f4b63143c49020791f63c7a494,0,0,"Binance Loans Adds Borrowable Assets KNC & MANA, Extends BUSD & USDT Promotion",True
+1626347094465,ENJ,46e3ffabf2df4b72a4e1229d9c46fca8,0,0,"Binance Loans Adds Borrowable Assets ENJ, SNX & ZRX, Launches 50% Off Limited Time Promotion!",True
+1626347094465,SNX,46e3ffabf2df4b72a4e1229d9c46fca8,0,0,"Binance Loans Adds Borrowable Assets ENJ, SNX & ZRX, Launches 50% Off Limited Time Promotion!",True
+1626347094465,ZRX,46e3ffabf2df4b72a4e1229d9c46fca8,0,0,"Binance Loans Adds Borrowable Assets ENJ, SNX & ZRX, Launches 50% Off Limited Time Promotion!",True
+1626771370914,YFI,53fb4cbc47704d3e97e9d9fcc9498e26,0,0,"Binance Loans Adds Borrowable Assets USDC & YFI, Launches 50% Off Limited Time Promotion!",True
+1627549044538,AXS,26771514db22497dad1cc0bd01ca8cdf,0,0,"Binance Loans Adds Borrowable Asset AXS, Launches Stablecoins Promotion!",True
+1628765798922,ATOM,2e870992577d47549dd6121516bc7b23,0,0,"Binance Loans Adds Loanable Assets ATOM & RUNE, Extends 0.05% Interest Rate Promotion",True
+1628765798922,RUNE,2e870992577d47549dd6121516bc7b23,0,0,"Binance Loans Adds Loanable Assets ATOM & RUNE, Extends 0.05% Interest Rate Promotion",True
+1629270990555,HNT,4114d0b8755c4140baf775b9c59edf93,0,0,"Binance Loans Adds Loanable Assets HNT & MTL, Launches 0.04% Interest Rate Promotion for BUSD!",True
+1629270990555,MTL,4114d0b8755c4140baf775b9c59edf93,0,0,"Binance Loans Adds Loanable Assets HNT & MTL, Launches 0.04% Interest Rate Promotion for BUSD!",True
+1630481791556,BAND,ad5c465412dc4c20a418b7121e9fa2e5,0,0,"Binance Loans Adds Loanable Assets BAND & BAT, Launches 0.04% Interest Rate Promotion for BUSD!",True
+1630481791556,BAT,ad5c465412dc4c20a418b7121e9fa2e5,0,0,"Binance Loans Adds Loanable Assets BAND & BAT, Launches 0.04% Interest Rate Promotion for BUSD!",True
+1631782937075,ALICE,35f8f027b34a4431a5f7850374e923c9,0,0,"Binance Loans Adds Loanable Assets ALICE, Launches 0.04% Interest Rate Promotion for BUSD!",True
+1639720692496,GALA,c1806ffe347747598aea137769875b9e,0,0,"Binance Loans Adds Borrowable Assets DAR, GALA, ILV, MBOX, SAND & TLM and Collateral Assets DAR, GALA, ILV, MBOX & TLM, Launches Stablecoins Promotion!",True
+1639720692496,SAND,c1806ffe347747598aea137769875b9e,0,0,"Binance Loans Adds Borrowable Assets DAR, GALA, ILV, MBOX, SAND & TLM and Collateral Assets DAR, GALA, ILV, MBOX & TLM, Launches Stablecoins Promotion!",True
+1640938304840,CHR,7de0d0d5183b4ebf8cf43d8e909ae0b5,0,0,Binance Loans Adds Borrowable Assets CHR & LUNA,True
+1640938304840,LUNA,7de0d0d5183b4ebf8cf43d8e909ae0b5,0,0,Binance Loans Adds Borrowable Assets CHR & LUNA,True
+1643166260600,DYDX,85a84ee4922f48439cd866b97d0886e2,0,0,Binance Loans Adds Borrowable Assets DYDX & IOTX,True
+1643166260600,IOTX,85a84ee4922f48439cd866b97d0886e2,0,0,Binance Loans Adds Borrowable Assets DYDX & IOTX,True
+1644462960458,ALGO,df1783752e4440a69f83d94edce8a9b8,0,0,Binance Loans Adds Borrowable Assets ALGO & NEAR,True
+1644462960458,NEAR,df1783752e4440a69f83d94edce8a9b8,0,0,Binance Loans Adds Borrowable Assets ALGO & NEAR,True
+1648015208753,AVAX,c5178999b1ea43b0b091686a0cdec190,0,0,"Binance Loans Adds Borrowable Assets AVAX, FTM & SLP",True
+1648015208753,FTM,c5178999b1ea43b0b091686a0cdec190,0,0,"Binance Loans Adds Borrowable Assets AVAX, FTM & SLP",True
+1658800803804,APE,6c0043e0ec024393b81cb6915ec2e22d,0,0,Binance Loans Adds APE as Borrowable Asset,True
+1666926764858,STG,44d8be1309af41c0afe3b5fc8fbbd3dc,0,0,"Binance Loans Adds BETH, MDX as Borrowable Assets, and GAS, NULS, STG, VIB as Collateral Assets",True
+1667973904264,MASK,1a6c9e8f8cd34715b2a0fd08e3ce2d87,0,0,"Binance Loans Adds ACM, BAR, JUV, LAZIO, MASK & PSG as Borrowable Assets",True
+1668417607539,KLAY,35f268321906443d845cc84b9e511ceb,0,0,"Binance Loans Adds HFT, KLAY, PEOPLE as Borrowable Assets, and ACM, ALGO, ALPINE, BAR, CHZ, LAZIO, MASK, PORTO, PSG, SANTOS as Collateral Assets",True
+1679018725206,FET,7a7f7fa6c1244378a341a76dbc398393,0,0,"Binance VIP Loan Adds FET, ICP, OP and USDC as New Loanable Assets",True
+1679018725206,ICP,7a7f7fa6c1244378a341a76dbc398393,0,0,"Binance VIP Loan Adds FET, ICP, OP and USDC as New Loanable Assets",True
+1679018725206,OP,7a7f7fa6c1244378a341a76dbc398393,0,0,"Binance VIP Loan Adds FET, ICP, OP and USDC as New Loanable Assets",True
+1679554809706,EGLD,3f862db05208418583fd11898a494833,0,0,"Binance Flexible Loan Adds USDC, APE, OP and More as Loanable Assets, and USDC as Collateral Asset",True
+1679554809706,QNT,3f862db05208418583fd11898a494833,0,0,"Binance Flexible Loan Adds USDC, APE, OP and More as Loanable Assets, and USDC as Collateral Asset",True
+1679627727454,AGIX,35bdce50752f49129c730050e4b8584e,0,0,"Binance VIP Loan Adds AGIX, APE, ARB, ID and TUSD as New Loanable Assets",True
+1680231602600,COCOS,927bcb1901cb4cbdbdd01c40cd13057c,0,0,"Binance VIP Loan Adds LDO, STX, COCOS and HIGH as New Loanable Assets",True
+1680231602600,HIGH,927bcb1901cb4cbdbdd01c40cd13057c,0,0,"Binance VIP Loan Adds LDO, STX, COCOS and HIGH as New Loanable Assets",True
+1680231602600,LDO,927bcb1901cb4cbdbdd01c40cd13057c,0,0,"Binance VIP Loan Adds LDO, STX, COCOS and HIGH as New Loanable Assets",True
+1680231602600,STX,927bcb1901cb4cbdbdd01c40cd13057c,0,0,"Binance VIP Loan Adds LDO, STX, COCOS and HIGH as New Loanable Assets",True
+1680249603060,MAGIC,1679147445ec4adc9ccd31d02148c79c,0,0,"Binance Flexible Loan Adds LDO, STX, GRT and More as Loanable Assets",True
+1680753605904,ACH,a9323c755c7643bbb5c2e0db9042f848,0,0,"Binance VIP Loan and Flexible Loan Add ACH, GHST and SNT as New Loanable Assets",True
+1681966828982,ARPA,0f1c1410fc7141a1868a85058aa616f5,0,0,"Binance Adds GMX, XTZ, ZIL and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1681966828982,AUDIO,0f1c1410fc7141a1868a85058aa616f5,0,0,"Binance Adds GMX, XTZ, ZIL and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1681966828982,GMX,0f1c1410fc7141a1868a85058aa616f5,0,0,"Binance Adds GMX, XTZ, ZIL and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1681966828982,WOO,0f1c1410fc7141a1868a85058aa616f5,0,0,"Binance Adds GMX, XTZ, ZIL and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1681966828982,XTZ,0f1c1410fc7141a1868a85058aa616f5,0,0,"Binance Adds GMX, XTZ, ZIL and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1681966828982,ZIL,0f1c1410fc7141a1868a85058aa616f5,0,0,"Binance Adds GMX, XTZ, ZIL and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1682482522587,API3,68ebe4065a804d4681aa7d3378e532c7,0,0,"Binance Adds INJ, HOT, RVN and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1682482522587,BEL,68ebe4065a804d4681aa7d3378e532c7,0,0,"Binance Adds INJ, HOT, RVN and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1682482522587,DENT,68ebe4065a804d4681aa7d3378e532c7,0,0,"Binance Adds INJ, HOT, RVN and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1682482522587,GAL,68ebe4065a804d4681aa7d3378e532c7,0,0,"Binance Adds INJ, HOT, RVN and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1682482522587,HOT,68ebe4065a804d4681aa7d3378e532c7,0,0,"Binance Adds INJ, HOT, RVN and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1682482522587,INJ,68ebe4065a804d4681aa7d3378e532c7,0,0,"Binance Adds INJ, HOT, RVN and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1682482522587,LRC,68ebe4065a804d4681aa7d3378e532c7,0,0,"Binance Adds INJ, HOT, RVN and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1682482522587,REEF,68ebe4065a804d4681aa7d3378e532c7,0,0,"Binance Adds INJ, HOT, RVN and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1682482522587,RVN,68ebe4065a804d4681aa7d3378e532c7,0,0,"Binance Adds INJ, HOT, RVN and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1682482522587,SPELL,68ebe4065a804d4681aa7d3378e532c7,0,0,"Binance Adds INJ, HOT, RVN and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1683085503479,IOST,e1b80954282c4faf89b7a4c074d6be5e,0,0,"Binance Adds IOTA, RNDR, SSV and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1683085503479,IOTA,e1b80954282c4faf89b7a4c074d6be5e,0,0,"Binance Adds IOTA, RNDR, SSV and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1683085503479,JOE,e1b80954282c4faf89b7a4c074d6be5e,0,0,"Binance Adds IOTA, RNDR, SSV and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1683085503479,QTUM,e1b80954282c4faf89b7a4c074d6be5e,0,0,"Binance Adds IOTA, RNDR, SSV and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1683085503479,RLC,e1b80954282c4faf89b7a4c074d6be5e,0,0,"Binance Adds IOTA, RNDR, SSV and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1683085503479,RNDR,e1b80954282c4faf89b7a4c074d6be5e,0,0,"Binance Adds IOTA, RNDR, SSV and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1683085503479,SSV,e1b80954282c4faf89b7a4c074d6be5e,0,0,"Binance Adds IOTA, RNDR, SSV and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1683085503479,UNFI,e1b80954282c4faf89b7a4c074d6be5e,0,0,"Binance Adds IOTA, RNDR, SSV and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1683085503479,XVS,e1b80954282c4faf89b7a4c074d6be5e,0,0,"Binance Adds IOTA, RNDR, SSV and More as New Loanable Assets on VIP Loan & Flexible Loan",True
+1683608137421,IMX,15536fee89dc4bdfb339f613942d043d,0,0,"Binance Flexible Loan Adds PEPE, FLOKI, ALCX, IDEX, IMX, LQTY, PERP, REQ, RPL and WING as New Loanable Assets",True
+1683608137421,LQTY,15536fee89dc4bdfb339f613942d043d,0,0,"Binance Flexible Loan Adds PEPE, FLOKI, ALCX, IDEX, IMX, LQTY, PERP, REQ, RPL and WING as New Loanable Assets",True
+1683608137421,PERP,15536fee89dc4bdfb339f613942d043d,0,0,"Binance Flexible Loan Adds PEPE, FLOKI, ALCX, IDEX, IMX, LQTY, PERP, REQ, RPL and WING as New Loanable Assets",True
+1684462531786,CELR,b8d6382de13d42b49e2a9a506a32394c,0,0,"Binance VIP Loan Adds FXS, MKR, QNT and More as New Loanable Assets, SUI, FLOW, LDO and More as New Collateral Assets",True
+1684462531786,FXS,b8d6382de13d42b49e2a9a506a32394c,0,0,"Binance VIP Loan Adds FXS, MKR, QNT and More as New Loanable Assets, SUI, FLOW, LDO and More as New Collateral Assets",True
+1684462531786,HBAR,b8d6382de13d42b49e2a9a506a32394c,0,0,"Binance VIP Loan Adds FXS, MKR, QNT and More as New Loanable Assets, SUI, FLOW, LDO and More as New Collateral Assets",True
+1684462531786,MKR,b8d6382de13d42b49e2a9a506a32394c,0,0,"Binance VIP Loan Adds FXS, MKR, QNT and More as New Loanable Assets, SUI, FLOW, LDO and More as New Collateral Assets",True
+1684462531786,OCEAN,b8d6382de13d42b49e2a9a506a32394c,0,0,"Binance VIP Loan Adds FXS, MKR, QNT and More as New Loanable Assets, SUI, FLOW, LDO and More as New Collateral Assets",True
+1709698828343,FIL,dec2d87ef5a84f5c855f7a670ca878c7,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) - 2024-03-06,True
+1710311123083,PENDLE,2665f7473112413da7f815669d59a221,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) - 2024-03-13,True
+1710908404093,FLOW,fb8aad264e0147999777268182c5ce17,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) - 2024-03-20,True
+1711512844248,CKB,031bdcd12a74437aaadb0c135838c36d,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) - 2024-03-27,True
+1711512844248,GMT,031bdcd12a74437aaadb0c135838c36d,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) - 2024-03-27,True
+1711512844248,HOOK,031bdcd12a74437aaadb0c135838c36d,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) - 2024-03-27,True
+1711512844248,MAV,031bdcd12a74437aaadb0c135838c36d,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) - 2024-03-27,True
+1711512844248,WLD,031bdcd12a74437aaadb0c135838c36d,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) - 2024-03-27,True
+1713319225399,C98,75f68b2f07c747298746713a9d7c2bc7,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-04-17,True
+1713319225399,CELO,75f68b2f07c747298746713a9d7c2bc7,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-04-17,True
+1713319225399,ENA,75f68b2f07c747298746713a9d7c2bc7,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-04-17,True
+1713319225399,SUPER,75f68b2f07c747298746713a9d7c2bc7,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-04-17,True
+1713924686230,1000SATS,31e845a60a8447d99fd78d4b45a3a9b5,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-04-24,True
+1713924686230,ALT,31e845a60a8447d99fd78d4b45a3a9b5,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-04-24,True
+1713924686230,AR,31e845a60a8447d99fd78d4b45a3a9b5,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-04-24,True
+1713924686230,BOME,31e845a60a8447d99fd78d4b45a3a9b5,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-04-24,True
+1713924686230,BONK,31e845a60a8447d99fd78d4b45a3a9b5,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-04-24,True
+1713924686230,COTI,31e845a60a8447d99fd78d4b45a3a9b5,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-04-24,True
+1713924686230,ENS,31e845a60a8447d99fd78d4b45a3a9b5,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-04-24,True
+1713924686230,MEME,31e845a60a8447d99fd78d4b45a3a9b5,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-04-24,True
+1713924686230,STRK,31e845a60a8447d99fd78d4b45a3a9b5,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-04-24,True
+1715749203841,AGLD,36ddbcf3e76c4660a69db2a117ed867e,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-05-15,True
+1715749203841,ETHFI,36ddbcf3e76c4660a69db2a117ed867e,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-05-15,True
+1715749203841,REZ,36ddbcf3e76c4660a69db2a117ed867e,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-05-15,True
+1715749203841,WIF,36ddbcf3e76c4660a69db2a117ed867e,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-05-15,True
+1716958940886,SFP,cece1f0fa58f452aa88116d040170074,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-05-29,True
+1716958940886,TRU,cece1f0fa58f452aa88116d040170074,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-05-29,True
+1718773201312,BB,60007107485742c38268f9c5e58042d9,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-06-19,True
+1718773201312,OMNI,60007107485742c38268f9c5e58042d9,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-06-19,True
+1718773201312,W,60007107485742c38268f9c5e58042d9,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-06-19,True
+1720587608225,LISTA,23d9d95d5e9541c2b94917cdc4cd225a,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-07-10,True
+1720587608225,PORTAL,23d9d95d5e9541c2b94917cdc4cd225a,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-07-10,True
+1720587608225,TAO,23d9d95d5e9541c2b94917cdc4cd225a,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-07-10,True
+1720587608225,VANRY,23d9d95d5e9541c2b94917cdc4cd225a,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-07-10,True
+1720587608225,ZRO,23d9d95d5e9541c2b94917cdc4cd225a,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-07-10,True
+1725426023514,TON,7109225c68ab4097a588e03891b8f67a,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-09-04,True
+1726635624937,TURBO,411ef56c03b64e9e94585737135828b5,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-09-18,True
+1729051212387,EIGEN,9601dab5df684fc0bbd4948471c9c9cd,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-10-16,True
+1734505205931,1000CAT,671f58fcd2e24ad8b3974130db384308,0,0,New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-12-18,True
+1739332805620,1000CHEEMS,f303f3eba3984437b5fe6b828d6b8d06,0,0,Binance Adds Banana Gun (BANANA) and Cheems (1000CHEEMS) as Loanable Assets on VIP Loan - 2025-02-12,True
+1740549649945,TST,de3bc0b6ab0a4ccfae18ded3f407de4c,0,0,Binance Adds S and TST as New Loanable Assets on Binance Loans - 2025-02-26,True
+1741150814074,SHELL,7bad1de4d0bc4921babc95a190671bcf,0,0,Binance Adds SHELL as Loanable Asset on VIP Loan - 2025-03-05,True
+1743573607527,BMT,f71167b214754af49fbd642c82998931,0,0,"Binance Adds BMT, PARTI and SOLV as New Loanable Assets on VIP Loan - 2025-04-02",True
+1743573607527,SOLV,f71167b214754af49fbd642c82998931,0,0,"Binance Adds BMT, PARTI and SOLV as New Loanable Assets on VIP Loan - 2025-04-02",True
+1744178405035,BANANAS31,d4a6c1a2cd004f6b8bba78c2df6c276e,0,0,Binance Adds BANANAS31 and MUBARAK as New Loanable Assets on VIP Loan - 2025-04-09,True
+1744178405035,MUBARAK,d4a6c1a2cd004f6b8bba78c2df6c276e,0,0,Binance Adds BANANAS31 and MUBARAK as New Loanable Assets on VIP Loan - 2025-04-09,True
+1745989201161,KERNEL,dda4b33247494cd08d6ba7d5c26e158e,0,0,"Binance Adds HYPER, INIT, KERNEL, SIGN and WCT as New Loanable Assets on VIP Loan - 2025-04-30",True
+1745989201161,WCT,dda4b33247494cd08d6ba7d5c26e158e,0,0,"Binance Adds HYPER, INIT, KERNEL, SIGN and WCT as New Loanable Assets on VIP Loan - 2025-04-30",True
+1747199662694,KMNO,e8bc0d526adc4dac85cf933eff4a1378,0,0,"Binance Adds KMNO, SYRUP, SXT and STO as New Loanable Assets on VIP Loan - 2025-05-14",True
+1747199662694,STO,e8bc0d526adc4dac85cf933eff4a1378,0,0,"Binance Adds KMNO, SYRUP, SXT and STO as New Loanable Assets on VIP Loan - 2025-05-14",True
+1749015007959,HAEDAL,15282c02d9a2464fac3f5dd0501d6561,0,0,"Binance Adds HAEDAL, HUMA, SOPH, A, and USD1 as Loanable Asset on Binance Loans - 2025-06-04",True
+1750226405928,PNUT,5fdfca5360f54d909adafa8e814e3ff5,0,0,"Binance Adds TRUMP, S, PNUT, VIRTUAL, SSV, HOME, and RESOLV as Loanable Assets on Binance Loans - 2025-06-18",True
+1750226405928,VIRTUAL,5fdfca5360f54d909adafa8e814e3ff5,0,0,"Binance Adds TRUMP, S, PNUT, VIRTUAL, SSV, HOME, and RESOLV as Loanable Assets on Binance Loans - 2025-06-18",True
+1753243203043,KAIA,3b8213350c6d4d7eb8a07da4ee141c7b,0,0,"Binance Adds KAIA, LA, C, and ERA as New Loanable Assets and EURI as New Collateral Asset on VIP Loan - 2025-07-23",True
+1753243203043,LA,3b8213350c6d4d7eb8a07da4ee141c7b,0,0,"Binance Adds KAIA, LA, C, and ERA as New Loanable Assets and EURI as New Collateral Asset on VIP Loan - 2025-07-23",True
+1754024441672,SPK,8ca05b7043ed4409aeaf09a8cf266492,0,0,"Binance Adds TREE, A2Z, KERNEL, and SPK as New Loanable and Collateral Assets on Binance Loans - 2025-08-01",True
+1756872001291,DOLO,5904eb46aa1c40aba189401fbcf1c7fa,0,0,"Binance Adds MITO, DOLO, WLFI, and SOMI as New Loanable Assets on VIP Loan - 2025-09-03",True
+1758088834397,LINEA,aa0b4e1fd39a4a03a78f45d2a1a3baac,0,0,"Binance Adds LINEA, HOLO, PUMP, AVNT and ZKC as New Loanable Assets on VIP Loan - 2025-09-17",True
+1758088834397,PUMP,aa0b4e1fd39a4a03a78f45d2a1a3baac,0,0,"Binance Adds LINEA, HOLO, PUMP, AVNT and ZKC as New Loanable Assets on VIP Loan - 2025-09-17",True
+1762916401280,SAPIEN,404f38f0026541d5b4c82889b62b34ae,0,0,Binance Adds BFUSD as New Collateral Asset on Binance VIP Loan and Updates on New Loanable Token - 2025-11-12,True
