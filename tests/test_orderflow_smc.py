@@ -24,6 +24,13 @@ def test_parse_sci_notation_and_split_chunks():
         assert z["fp_buy"].sum() == pytest.approx(4001) and set(z["fp_bar"]) == {0, 1}
 
 
+def test_parse_skips_repeated_rows():
+    row = b"%d,2.0,100,1,1,%d,false\n"
+    one = tf.parse([row % (1, T0) + row % (2, T0 + 5)], T0, 10)
+    two = tf.parse([(row % (1, T0)) * 2 + (row % (2, T0 + 5)) * 2], T0, 10)
+    assert one["n"] == two["n"] == 2 and np.array_equal(one["hist"], two["hist"])
+
+
 def test_parse_rejects_garbage():
     with pytest.raises(ValueError):
         tf.parse([b"1,2.0,abc,1,1,%d,false\n" % T0], T0, 10)

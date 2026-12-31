@@ -2,6 +2,7 @@
 
 python -m research.tick_flow_data ticks [程序數]   # aggTrades 串流彙整，存 TICK_LOCAL/ticks/{幣}_{月}.npz
 python -m research.tick_flow_data oi               # 5 分未平倉量，存 TICK_LOCAL/oi/{幣}.npz
+python -m research.tick_flow_data fix              # ticks 跑完後補亂序的月檔
 
 原始檔一個月約 100MB～1GB，只串流不落地。每個 5 分格留兩份東西：
 - hist[根, 0 賣/1 買, 16]：主動單金額分佈。同一毫秒、同方向、連續的成交算同一張單（掃多個價位也算一張），
@@ -34,7 +35,7 @@ STEP, NB, BIN = 300_000, 16, 5e-4
 
 @njit(cache=True)
 def feed(buf, n, st, hist, sell, buy, t0, nbar, rb, rn, rs, ru, m):
-    """吃一段完整的行。st = [目前根, 目前單毫秒, 目前單方向, 目前單金額, 低格, 高格, 基準格, 筆數, 單的根]。回傳足跡列數。"""
+    """吃一段完整的行。st = [目前根, 目前單毫秒, 目前單方向, 目前單金額, 低格, 高格, 基準格, 筆數, 單的根, 上一列編號]。回傳足跡列數。"""
     W = len(sell)
     i = 0
     while i < n:
@@ -44,7 +45,7 @@ def feed(buf, n, st, hist, sell, buy, t0, nbar, rb, rn, rs, ru, m):
             i += 1
             continue
         px = qty = 0.0
-        ts = 0
+        ts = aid = 0
         f = 0
         side = 0
         while f < 7:
@@ -90,9 +91,14 @@ def feed(buf, n, st, hist, sell, buy, t0, nbar, rb, rn, rs, ru, m):
                 i += 1
             else:
                 while buf[i] != 44:
+                    if f == 0:
+                        aid = aid * 10 + (buf[i] - 48)
                     i += 1
                 i += 1
             f += 1
+        if aid == st[9]:  # 同一筆重複列（2022 年有些日檔每列寫兩次）
+            continue
+        st[9] = aid
         if ts > 10 ** 14:
             ts //= 1000
         bar = (ts - t0) // 300_000
@@ -132,7 +138,7 @@ def parse(chunks, t0: int, nbar: int) -> dict:
     sell, buy = np.zeros(8000), np.zeros(8000)
     cap = 3_000_000
     rb, rn, rs, ru = np.zeros(cap, np.int32), np.zeros(cap, np.int32), np.zeros(cap, np.float32), np.zeros(cap, np.float32)
-    st = np.array([-1.0, -1, -1, 0, 0, -1, 0, 0, 0])
+    st = np.array([-1.0, -1, -1, 0, 0, -1, 0, 0, 0, -1])
     m, tail = 0, b""
 
     def run(data):
@@ -209,6 +215,89 @@ def one(arg) -> str:
     return f"{sym} {month} {err!r}"
 
 
+def resort(sym: str, month: str) -> str:
+    """少數月檔的成交順序是亂的（兩段交錯），整檔讀進來排好再彙整。"""
+    r = requests.get(f"{BASE}/monthly/aggTrades/{sym}/{sym}-aggTrades-{month}.zip", timeout=600)
+    r.raise_for_status()
+    with zipfile.ZipFile(io.BytesIO(r.content)) as f:
+        d = pd.concat([c.set_axis(list("apqtm"), axis=1) for c in pd.read_csv(f.open(f.namelist()[0]), usecols=[0, 1, 2, 5, 6], header=0, chunksize=5_000_000)])
+    d = d.iloc[np.lexsort((d["a"].to_numpy(), d["t"].to_numpy()))]
+    t0 = int(pd.Timestamp(month + "-01", tz="UTC").timestamp() * 1000)
+    rows = (d.iloc[i:i + 1_000_000] for i in range(0, len(d), 1_000_000))
+    text = ("".join(f"{a},{p!r},{q!r},0,0,{t},{'true' if k else 'false'}\n" for a, p, q, t, k in
+                    zip(c["a"].tolist(), c["p"].tolist(), c["q"].tolist(), c["t"].tolist(), c["m"].tolist())).encode() for c in rows)
+    z = parse(text, t0, pd.Period(month).days_in_month * 288)
+    np.savez_compressed(LOCAL / "ticks" / f"{sym}_{month}.npz", **z)
+    return f"{sym} {month} 重排 {len(d)} 列"
+
+
+def check() -> list[tuple[str, str]]:
+    """找出根的順序不遞增（原始檔亂序）或沒彙整成功的幣月。ALPACAUSDT 2025-05 官方沒有檔案。"""
+    bad = []
+    for s, mo in pool_months():
+        p = LOCAL / "ticks" / f"{s}_{mo}.npz"
+        if not p.exists() or (np.diff(np.load(p)["fp_bar"]) < 0).any():
+            bad.append((s, mo))
+    return bad
+
+
+def day_gap(sym: str, month: str, z: dict) -> np.ndarray:
+    """每天逐筆總額和 5 分 K 成交額的差（比例）；K 線沒有那天 = nan。"""
+    from research.crypto_st import LOCAL as BARS
+    b = np.load(BARS / f"{sym}.npz")
+    n = len(z["hist"])
+    i = (b["t"] - int(pd.Timestamp(month + "-01", tz="UTC").timestamp() * 1000)) // STEP
+    k = (i >= 0) & (i < n)
+    q, has = np.zeros(n), np.zeros(n)
+    q[i[k]], has[i[k]] = b["q"][k], 1
+    h = np.where(has > 0, z["hist"].sum(axis=(1, 2), dtype=float), 0)
+    day = lambda x: x.reshape(-1, 288).sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(day(q) > 0, day(np.abs(h - q)) / day(q), np.nan)
+
+
+def repair(arg) -> str:
+    """月檔有缺天、重複天、亂序：和 K 線差 0.5% 以上的那天改用日檔；日檔也差 2% 以上就整天當缺資料。"""
+    sym, month = arg
+    p = LOCAL / "ticks" / f"{sym}_{month}.npz"
+    if not p.exists():
+        return ""
+    z = dict(np.load(p))
+    bad = np.flatnonzero(day_gap(sym, month, z) > 0.005)
+    if not len(bad):
+        return ""
+    t0 = int(pd.Timestamp(month + "-01", tz="UTC").timestamp() * 1000)
+    for d in bad:
+        a, e, new = d * 288, d * 288 + 288, None
+        for k in range(4):
+            try:
+                with requests.get(f"{BASE}/daily/aggTrades/{sym}/{sym}-aggTrades-{month}-{d + 1:02d}.zip", stream=True, timeout=60) as r:
+                    if r.status_code != 404:
+                        r.raise_for_status()
+                        new = parse(unzip_stream(r), t0 + a * STEP, 288)
+                break
+            except (OSError, requests.RequestException, zlib.error):
+                time.sleep(2 ** k)
+            except ValueError:
+                break
+        if new is None:
+            continue
+        keep = (z["fp_bar"] < a) | (z["fp_bar"] >= e)
+        z["hist"][a:e] = new["hist"]
+        bar = np.concatenate([z["fp_bar"][keep], new["fp_bar"] + a])
+        o = np.argsort(bar, kind="stable")
+        for c in ("fp_bin", "fp_sell", "fp_buy"):
+            z[c] = np.concatenate([z[c][keep], new[c]])[o]
+        z["fp_bar"] = bar[o].astype(np.int32)
+    left = np.flatnonzero(day_gap(sym, month, z) > 0.02)
+    for d in left:
+        z["hist"][d * 288:d * 288 + 288] = np.nan
+    tmp = p.with_name(p.stem + ".tmp.npz")
+    np.savez_compressed(tmp, **z)
+    tmp.rename(p)
+    return f"{sym} {month} 換 {len(bad)} 天，仍差 2% 以上 {len(left)} 天 {[int(x) + 1 for x in left]}"
+
+
 def pool_months(back: int = 0) -> list[tuple[str, str]]:
     """幣池的（幣, 月），可多帶前幾個月暖身。"""
     pool = pd.read_csv(os.environ.get("TICK_POOL", data_dir("crypto_st") / "pool.csv"))
@@ -267,4 +356,16 @@ def oi() -> None:
 
 
 if __name__ == "__main__":
-    ticks(int(sys.argv[2]) if len(sys.argv) > 2 else 4) if sys.argv[1] == "ticks" else oi()
+    if sys.argv[1] == "ticks":
+        ticks(int(sys.argv[2]) if len(sys.argv) > 2 else 4)
+    elif sys.argv[1] == "oi":
+        oi()
+    else:  # fix：補亂序的月檔
+        for x in check():
+            if x == ("ALPACAUSDT", "2025-05"):
+                continue
+            print(resort(*x), flush=True)
+        with ProcessPoolExecutor(6) as ex:
+            for r in ex.map(repair, pool_months(1), chunksize=4):
+                if r:
+                    print(r, flush=True)
