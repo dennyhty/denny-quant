@@ -72,11 +72,12 @@ class Daily:
         """第 k 天可以做的方向（昨天收盤的環境）。"""
         return np.r_[0, self.env[:-1]].astype(np.int64)
 
-    def exit_day(self, k, side) -> np.ndarray:
-        """第 k 天進場 → 在第幾天的收盤決定出場（含第 k 天，最多抱 MAXDAYS 天）。"""
-        bad = {1: np.flatnonzero(self.c < self.ema[21]), -1: np.flatnonzero(self.c > self.ema[21])}
+    def exit_day(self, k, side, span=21, maxd=MAXDAYS) -> np.ndarray:
+        """第 k 天進場 → 在第幾天的收盤決定出場（含第 k 天，最多抱 maxd 天）。span=None 不看均線。"""
+        e = self.ema[span or 21]
+        bad = {1: np.flatnonzero((self.c < e) & (span is not None)), -1: np.flatnonzero((self.c > e) & (span is not None))}
         k, side = np.asarray(k, np.int64), np.asarray(side, np.int64)
-        out = k + MAXDAYS - 1
+        out = k + maxd - 1
         for s in (1, -1):
             j = np.searchsorted(bad[s], k)
             hit = np.where(j < len(bad[s]), bad[s][np.minimum(j, len(bad[s]) - 1)] if len(bad[s]) else 0, 1 << 40)
@@ -182,11 +183,11 @@ def coin_frame(b, d: Daily) -> Intra:
     return x
 
 
-def coin_out(b, d: Daily, t_in, side) -> np.ndarray:
+def coin_out(b, d: Daily, t_in, side, **kw) -> np.ndarray:
     """依日線 EMA21 決定的出場時間（毫秒）；資料斷掉一天以上就在斷掉前出。"""
     day = np.asarray(t_in) // DMS
     k = np.searchsorted(d.key, day)
-    x = d.exit_day(k, side)
+    x = d.exit_day(k, side, **kw)
     last = len(d.key) - 1
     t = np.where(x > last, b.t[-1], (d.key[np.minimum(x, last)] + 1) * DMS)
     real = np.flatnonzero(b.real)
@@ -319,25 +320,26 @@ def us_bars(tk: str, kind: str):
     return (f if len(f.t) > 1 else None), d
 
 
-def us_exec(tk, f: Intra, d: Daily, i, side, risk, seq=True) -> pd.DataFrame:
+def us_exec(tk, f: Intra, d: Daily, i, side, risk, seq=True, tp=None, **kw) -> pd.DataFrame:
     """i = 進場根（開盤價進）。出場日收盤破線 → 下一個交易日第一根開盤。"""
     i, side, risk = np.asarray(i, np.int64), np.asarray(side, np.int64), np.asarray(risk, float)
+    tp = np.full(len(i), 100.0) if tp is None else np.asarray(tp, float)
     ok = (i > 0) & (i < len(f.t) - 1)
     ok &= f.k[np.minimum(i, len(f.t) - 1)] >= 0
-    i, side, risk = i[ok], side[ok], risk[ok]
+    i, side, risk, tp = i[ok], side[ok], risk[ok], tp[ok]
     if not len(i):
         return pd.DataFrame()
-    x = d.exit_day(f.k[i], side)
+    x = d.exit_day(f.k[i], side, **kw)
     kk = np.where(f.k >= 0, f.k, np.maximum.accumulate(f.k))
     x = np.minimum(np.searchsorted(kk, x, "right"), len(f.t) - 1)
     good = x > i
-    i, side, risk, x = i[good], side[good], risk[good], x[good]
-    keep, px, j, kind = m.sim(f.o, f.h, f.l, i, x, side, risk, np.full(len(i), 100.0), seq)
+    i, side, risk, x, tp = i[good], side[good], risk[good], x[good], tp[good]
+    keep, px, j, kind = m.sim(f.o, f.h, f.l, i, x, side, risk, tp, seq)
     i, side, risk, px, j, kind = (a[keep] for a in (i, side, risk, px, j, kind))
     gross = side * (px / f.o[i] - 1)
-    s_tot = SLIP * np.where(kind == 1, 3, 2)
-    net = gross - 2 * FEE - s_tot
-    return pd.DataFrame({"symbol": tk, "side": side, "time": pd.to_datetime(f.t[i], unit="ms", utc=True), "exit_t": pd.to_datetime(f.t[j] + (kind == 1) * 3_600_000, unit="ms", utc=True),
+    s_tot = SLIP * np.where(kind == 1, 3, np.where(kind == 2, 1, 2))  # 止盈掛單不算滑價
+    net = gross - FEE - np.where(kind == 2, m.MAKER, FEE) - s_tot
+    return pd.DataFrame({"symbol": tk, "side": side, "time": pd.to_datetime(f.t[i], unit="ms", utc=True), "exit_t": pd.to_datetime(f.t[j] + (kind > 0) * 3_600_000, unit="ms", utc=True),
                          "t_in": f.t[i], "risk": risk, "kind": kind, "gross_bp": gross * 1e4, "fund_bp": 0.0, "net_bp": net * 1e4,
                          "r_net": net / risk, "r_slip2": (net - s_tot) / risk, "hold": (f.t[j] - f.t[i]) / 300_000})
 
