@@ -648,7 +648,7 @@ def evaluate_all(tr: dict[str, pd.DataFrame], groups: list[tuple], ex, part: str
             ctl = [co.get((k, j), empty) for j in (0, 1)]
             for nm, w, yrs in SAMPLES:
                 rows.append({"cfg": k, "group": f"{rule}|{tf}", "role": "nb" if z else "main", "sample": nm}
-                            | stats_row(within(d, w), [within(c, w) for c in ctl], yrs))
+                            | stats_row(within(d, w), [within(c, w) for c in ctl], yrs - (rule == "ML" and nm != "last2y")))  # ML 從 2023 起
             if len(d):
                 y = d.groupby(d["time"].dt.year)
                 for yr, g in y:
