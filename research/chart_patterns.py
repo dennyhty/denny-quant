@@ -401,13 +401,13 @@ KERNEL = {"DT": dt_sig, "HS": hs_sig, "TR": tr_sig, "FL": fl_sig, "FB": fb_sig, 
 
 # ---------------------------------------------------------------- 單幣訊號
 
-def table(b: Bars, i, x, ref, rows) -> pd.DataFrame:
-    """決策時點就知道的資訊；用訊號收盤價篩 R（0.6%~8%）與止盈 >= 0.5R。"""
+def table(b: Bars, i, x, ref, rows, rmax: float = 0.08) -> pd.DataFrame:
+    """決策時點就知道的資訊；用訊號收盤價篩 R（0.6%~rmax，預設 8%）與止盈 >= 0.5R。"""
     a = np.asarray(rows, float).reshape(-1, 7)
     side, sp, so, tp, to, tr = a[:, 1], a[:, 2], a[:, 3], a[:, 4], a[:, 5], a[:, 6]
     risk = np.where(np.isfinite(so), so / ref, side * (ref - sp) / ref)
     tpd = np.where(np.isfinite(tp), side * (tp - ref) / ref, np.where(np.isfinite(to), to / ref, tr * risk))
-    ok = (risk >= 0.006) & (risk <= 0.08) & (tpd >= 0.5 * risk) & (x > i)
+    ok = (risk >= 0.006) & (risk <= rmax) & (tpd >= 0.5 * risk) & (x > i)
     d = pd.DataFrame(dict(zip(SIG_COLS, (b.t[0] + i * STEP, b.t[0] + x * STEP, side.astype(np.int64), ref, sp, so, tp, to, tr))))
     return d[ok].sort_values("t_in", kind="stable").reset_index(drop=True)
 
