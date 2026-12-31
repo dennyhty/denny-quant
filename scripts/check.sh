@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 # 為什麼檢查 numba：requirements-dev 有它，沒裝會讓 test_time_cv.py 載入失敗，
 # 全部測試就不能信。這裡先補裝，不要略過那個測試。
-if ! python -c "import numba, pytest, pandas, numpy, requests, websocket" 2>/dev/null; then
+if ! python -c "import numba, sklearn, pytest, pandas, numpy, requests, websocket" 2>/dev/null; then
   echo "== 安裝相依套件 =="
   python -m pip install -q -r requirements-dev.txt
 fi

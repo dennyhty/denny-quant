@@ -1,0 +1,17 @@
+dropped,kind,n,win,be_win,net_bp,r_net,t_day,t_week,r_slip2,last2y_r,features
+none,ablation,24034,0.55659,0.5264,25.249,0.073021,4.3303,5.1596,0.052625,0.092809,54
+premium,ablation,23889,0.5513,0.52643,23.556,0.063225,3.6736,4.4526,0.042667,0.080437,52
+funding,ablation,24183,0.55229,0.52649,23.734,0.065265,3.824,4.6615,0.044684,0.091386,52
+positioning,ablation,24883,0.54901,0.52639,20.078,0.0599,3.6526,4.4898,0.039395,0.081486,47
+taker_imbalance,ablation,24546,0.55035,0.52665,23.066,0.063083,3.7368,4.4772,0.04236,0.074618,49
+btc_and_pool,ablation,14388,0.55783,0.5259,29.912,0.077003,4.4425,5.3171,0.05694,0.11059,38
+btc168h,importance_top10_gain_share,,,,,,,,,,0.14507
+btc24h,importance_top10_gain_share,,,,,,,,,,0.0953
+dow,importance_top10_gain_share,,,,,,,,,,0.094641
+up24,importance_top10_gain_share,,,,,,,,,,0.068182
+hour,importance_top10_gain_share,,,,,,,,,,0.049638
+btc4h,importance_top10_gain_share,,,,,,,,,,0.047044
+vol24_7d,importance_top10_gain_share,,,,,,,,,,0.039783
+r72h,importance_top10_gain_share,,,,,,,,,,0.035119
+top,importance_top10_gain_share,,,,,,,,,,0.026648
+acct,importance_top10_gain_share,,,,,,,,,,0.02641

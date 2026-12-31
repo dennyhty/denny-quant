@@ -1,0 +1,17 @@
+# 穩定幣脫鉤 Telegram 通知（只通知、不下單、不連交易 API）。獨立服務：安裝或重啟它不會動到 binance-trader。安裝方法見 docs/binance_bot.md「穩定幣脫鉤通知」
+[Unit]
+Description=Stablecoin depeg Telegram alert
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=trader
+WorkingDirectory=/home/trader/denny-quant
+# 專用檔，只放 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID，不載入交易所金鑰（建法見 docs/binance_bot.md）
+EnvironmentFile=/home/trader/depeg.env
+ExecStart=/home/trader/denny-quant/.venv/bin/python depeg_alert.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
