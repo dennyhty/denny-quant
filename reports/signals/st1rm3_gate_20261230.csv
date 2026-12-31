@@ -1,0 +1,4 @@
+sample,verdict,failed,other_checks_pass,vegas_corr,family_trials,family_p,single_p,p_limit,clusters,drop_top5_coins,drop_best_year,drop_best_days
+A,不過,,True,未算,26,0.00062498,2.4038e-05,0.0125,47,0.068811,0.071245,0.063073
+B,不過,family_p,False,未算,26,0.039844,0.0015325,0.0125,47,0.049509,0.050129,0.041723
+A_without_frozen_depth_weeks,不過,,True,未算,26,0.00062498,2.4038e-05,0.0125,47,0.067755,0.069515,0.062094
