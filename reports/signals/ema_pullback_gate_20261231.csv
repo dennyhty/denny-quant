@@ -1,0 +1,11 @@
+cfg,n,r_net,raw_p,family_p,failed,skipped,verdict
+C1,11235,0.04051,0.35913,1,family_p halves double_slippage plateau robust_drop_coins robust_drop_days,baseline_corr,fail
+C2,4793,0.056541,0.37109,1,family_p halves double_slippage robust_drop_coins robust_drop_year robust_drop_days,baseline_corr,fail
+C3,3793,-0.09915,0.83526,1,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,baseline_corr,fail
+C4,1156,-0.083326,0.66848,1,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,baseline_corr,fail
+S1,3098,-0.11381,0.95059,1,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,baseline_corr,fail
+S2,1174,-0.17158,0.95816,1,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,baseline_corr,fail
+S3,707,0.1416,0.2234,1,family_p halves plateau robust_drop_coins robust_drop_days,baseline_corr,fail
+S4,232,0.13644,0.32948,1,family_p robust_drop_coins robust_drop_year robust_drop_days,baseline_corr,fail
+D1,8587,-0.096084,0.99742,1,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,baseline_corr,fail
+D2,3041,-0.11311,0.98756,1,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,baseline_corr,fail
