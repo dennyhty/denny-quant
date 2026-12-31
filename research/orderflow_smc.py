@@ -141,6 +141,14 @@ def prev_hl(f: Frame, seg: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 # ---------------------------------------------------------------- A 訂單流
 
+def ext_rows(cond_long, cond_short, f, atr):
+    """逐根條件 → 列；止損 = 這根極端價外 0.25 ATR。"""
+    k = np.flatnonzero(cond_long | cond_short)
+    s = np.where(cond_long[k], 1.0, -1.0)
+    o = np.full(len(k), NAN)
+    return np.c_[k, s, np.where(s > 0, f.l[k], f.h[k]) - s * 0.25 * atr[k], o, o, o, np.full(len(k), 2.0)]
+
+
 def side_rows(cond_long, cond_short, off, tp_r=2.0):
     """逐根條件 → 列；止損用距離。"""
     k = np.flatnonzero(cond_long | cond_short)
@@ -454,9 +462,9 @@ def sm_rows(b: Bars, x: FF, k: int) -> np.ndarray:
     out = []
     for e in br:
         s, i, w = e.direction, e.bar, e.sweep
-        if w < 0 or i - w > 20 or trend[i] != s or not s * x.L[w:i + 1].sum() > 0:
+        if w < 0 or w < e.pivot or i - w > 20 or trend[i] != s or not s * x.L[w:i + 1].sum() > 0:
             continue
-        ext = f.l[w:i + 1].min() if s > 0 else f.h[w:i + 1].max()
+        ext = f.l[e.pivot:i + 1].min() if s > 0 else f.h[e.pivot:i + 1].max()
         out.append((i, s, ext - s * 0.1 * f.atr[i], NAN, NAN, NAN, 2.0))
     return rows_of(out)
 
@@ -470,7 +478,7 @@ def align_oi(sym: str, b: Bars) -> np.ndarray:
     if not p.exists():
         return out
     z = np.load(p)
-    t = z["t"] // STEP * STEP
+    t = -(-z["t"] // STEP) * STEP  # 不在整 5 分的快照往後算，不提早用
     ok = z["oi"] > 0
     t, v = t[ok], z["oi"][ok]
     i = np.searchsorted(t, b.t + STEP, "right") - 1
@@ -497,6 +505,15 @@ def heat(h, l, c, share, oi, atr1, lev, ask, half_life):
             gap += 1
             if gap == 288:
                 ML[:], MS[:], g, last, topL, botS = 0, 0, 1.0, np.nan, -1, size
+            g *= decay  # 缺未平倉量時照樣掃格子，只是不加倉、不輸出
+            k = bin_(l[t])
+            if topL >= k:
+                ML[k:topL + 1] = 0
+                topL = k - 1
+            k = bin_(h[t])
+            if botS <= k:
+                MS[botS:k + 1] = 0
+                botS = k + 1
             continue
         gap = 0
         val = oi[t] * c[t]
@@ -530,8 +547,8 @@ def heat(h, l, c, share, oi, atr1, lev, ask, half_life):
                 topL, botS = max(topL, i), min(botS, j)
         last = oi[t]
         if ask[t] and atr1[t] > 0:
-            r = 4 * atr1[t] / c[t]
-            z, u, d = bin_(c[t]), bin_(c[t] * (1 + r)), bin_(c[t] * (1 - r))
+            r = min(4 * atr1[t] / c[t], 0.9)
+            z, u, d = bin_(c[t]), min(bin_(c[t] * (1 + r)), size - 3), max(bin_(c[t] * (1 - r)), 2)
             U = D = 0.0
             pu = pd_ = -1
             bu = bd = 0.0
@@ -602,7 +619,7 @@ def signals(sym: str, b: Bars, fl: Flow, only=None) -> dict[str, pd.DataFrame]:
             for p in P["AB"]:
                 lg = (f.l <= lo48) & (x.zD <= -p) & (s3 >= 0.5) & (f.c >= mid)
                 sh = (f.h >= hi48) & (x.zD >= p) & (b3 >= 0.5) & (f.c <= mid) & ~lg
-                put("AB", tf, p, x, side_rows(lg, sh, np.where(lg, f.c - f.l, f.h - f.c) + 0.25 * atr))
+                put("AB", tf, p, x, ext_rows(lg, sh, f, atr))
         if want("SI"):
             for p in P["SI"]:
                 z = np.exp(si_zones(x.p0, fl.bin, fl.sell, fl.buy, atr, f.c, p))
@@ -688,9 +705,8 @@ def signals(sym: str, b: Bars, fl: Flow, only=None) -> dict[str, pd.DataFrame]:
                 hL, hS = (aL > 0) & (aL >= x.quant(aL, p)), (aS > 0) & (aS >= x.quant(aS, p))
                 lg, sh = hL & (f.c >= mid), hS & (f.c <= mid)
                 sh &= ~lg
-                off = np.where(lg, f.c - f.l, f.h - f.c) + 0.25 * f.atr
-                put("HR", tf, p, x, side_rows(lg, sh, off))
-                put("HF", tf, p, x, side_rows(lg & (x.S < 0) & (x.L > 0), sh & (x.S > 0) & (x.L < 0), off))
+                put("HR", tf, p, x, ext_rows(lg, sh, f, f.atr))
+                put("HF", tf, p, x, ext_rows(lg & (x.S < 0) & (x.L > 0), sh & (x.S > 0) & (x.L < 0), f, f.atr))
                 if tf == "1h":
                     dn, up = hL & (f.c <= f.l + rng / 4) & (x.L < 0), hS & (f.c >= f.h - rng / 4) & (x.L > 0)
                     put("HC", tf, p, x, side_rows(up, dn, 2 * f.atr))

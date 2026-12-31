@@ -108,8 +108,8 @@ def test_no_lookahead(tmp_path, monkeypatch):
     assert sum(v > 0 for v in checked.values()) >= 80
 
 
-@pytest.mark.parametrize("scale, rules", [(1.0, ("LS", "LV", "LB", "SF", "AB", "SI", "KZ", "KF", "SB", "FV")),
-                                          (0.4, ("LS", "CD", "VA", "VB", "KZ", "HM", "HR", "HC"))])
+@pytest.mark.parametrize("scale, rules", [(1.0, ("LS", "LV", "LB", "SF", "AB", "SI", "KZ", "KF", "SB", "FV", "HR")),
+                                          (0.4, ("LS", "CD", "VA", "VB", "KZ", "HM", "HC"))])
 def test_mirror(tmp_path, monkeypatch, scale, rules):
     """價格取倒數、買賣對調，多空訊號應該對調。
 
@@ -146,6 +146,21 @@ def test_heat_places_and_sweeps():
     assert out[10, 3] == pytest.approx(100 * 0.75 / 1100, rel=1e-3) and out[10, 2] == 0  # 4 ATR 內：25、50、100 倍
     assert out[10, 5] == pytest.approx(96.5, rel=1e-3)
     assert np.nansum(out[21:, 0]) == 0
+
+
+def test_heat_wide_window_and_gap():
+    """ATR 很大也不能讀到圖外；缺未平倉量的期間照樣掃格子。"""
+    n = 40
+    c = np.full(n, 100.0)
+    h, l = c + 0.01, c - 0.01
+    oi = np.r_[np.full(5, 1000.0), np.full(35, 1100.0)]
+    oi[18:23] = np.nan
+    l[20] = 98.4
+    ask = np.zeros(n, bool)
+    ask[[10, 30]] = True
+    out = os_.heat(h, l, c, np.ones(n), oi, np.full(n, 40.0), os_.LEV, ask, 1e9)
+    assert out[10, 3] == pytest.approx(100 / 1100, rel=1e-3) and out[30, 3] == pytest.approx(100 * 0.6 / 1100, rel=1e-3)
+    assert np.isfinite(out[[10, 30], 2]).all()
 
 
 def test_kill_zone_hand_case():
