@@ -54,11 +54,44 @@ def test_deeper_update_and_recovery():
     assert r == []  # 0.98 還沒回到 0.985
     r = run(m, OK)
     assert len(r) == 1 and "脫鉤結束" in r[0][1]
+    m.confirm_sent("USDC", None, NOW)
     assert run(m, OK) == []
 
 
-def test_garbage_price_ignored():
+def test_zero_price_ignored_but_crash_to_015_alerts():
     assert run(Monitor(), OK | {"USDC": 0.0}, OK | {"USDC": 0.0}) == []
+    assert len(run(Monitor(), OK | {"USDC": 0.15}, OK | {"USDC": 0.15})) == 1
+
+
+def test_failed_recovery_message_is_retried():
+    m = Monitor()
+    run(m, OK | {"USDC": 0.9}, OK | {"USDC": 0.9})
+    m.confirm_sent("USDC", 0.9, NOW)
+    assert len(run(m, OK)) == 1  # 回復通知，送失敗（不呼叫 confirm_sent）
+    assert len(run(m, OK)) == 1  # 下一輪再送
+    m.confirm_sent("USDC", None, NOW)
+    assert run(m, OK) == []
+
+
+def test_deeper_update_needs_consecutive_polls():
+    m = Monitor()
+    run(m, OK | {"USDC": 0.95}, OK | {"USDC": 0.95})
+    m.confirm_sent("USDC", 0.95, NOW)
+    assert run(m, OK | {"USDC": 0.91}, OK | {"USDC": 0.94}, OK | {"USDC": 0.94}, OK | {"USDC": 0.91}) == []
+
+
+def test_unwritable_state_does_not_block_alerts(tmp_path):
+    m = Monitor(tmp_path / "file" / "x.json")
+    (tmp_path / "file").write_text("擋住目錄")
+    bad = OK | {"USDC": 0.9}
+    assert len(run(m, bad, bad)) == 1
+
+
+def test_send_strict_treats_timeout_as_failure(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    def boom(*a, **k): raise TimeoutError()
+    monkeypatch.setattr("urllib.request.urlopen", boom)
+    assert depeg.send_strict("x", "T", "1") is False
 
 
 def test_state_survives_restart(tmp_path):
@@ -100,11 +133,12 @@ class S:
 
 
 def test_fetch_prices_filters_and_rejects_garbage():
-    s = S([{"symbol": "USDCUSDT", "price": "0.9912"}, {"symbol": "BTCUSDT", "price": "90000"}])
+    s = S([{"symbol": "USDCUSDT", "bidPrice": "0.9910", "askPrice": "0.9914"}, {"symbol": "BTCUSDT", "bidPrice": "9", "askPrice": "9"},
+           {"symbol": "TUSDUSDT", "bidPrice": "0.00000000", "askPrice": "0.00000000"}])  # 下架的對買賣盤是 0
     assert depeg.fetch_prices(s) == {"USDC": 0.9912}
     import pytest
     with pytest.raises(ValueError):
-        depeg.fetch_prices(S([{"symbol": "BTCUSDT", "price": "1"}]))
+        depeg.fetch_prices(S([{"symbol": "BTCUSDT", "bidPrice": "1", "askPrice": "1"}]))
 
 
 def test_fetch_news_failure_is_none_not_empty():
@@ -122,8 +156,7 @@ def test_run_send_failure_not_marked(monkeypatch, tmp_path):
     monkeypatch.setattr(depeg, "fetch_news", lambda now: [])
     monkeypatch.setattr(depeg, "fetch_btc_24h", lambda: 0.0)
     monkeypatch.setattr("time.sleep", lambda s: None)
-    import signal_telegram
-    monkeypatch.setattr(signal_telegram, "send", lambda m, t, c: sent.append(m) or (0, 1))
+    monkeypatch.setattr(depeg, "send_strict", lambda text, t, c: sent.append(text) and False)
     depeg.run("t", "c", tmp_path / "d.json", once=True)
     depeg.run("t", "c", tmp_path / "d.json", once=True)
     assert sent and not json.loads((tmp_path / "d.json").read_text())["alerted"]

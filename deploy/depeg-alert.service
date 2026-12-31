@@ -7,8 +7,8 @@ Wants=network-online.target
 [Service]
 User=trader
 WorkingDirectory=/home/trader/denny-quant
-# 只需要 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID（和交易程式同一個檔）
-EnvironmentFile=/home/trader/trader.env
+# 專用檔，只放 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID，不載入交易所金鑰（建法見 docs/binance_bot.md）
+EnvironmentFile=/home/trader/depeg.env
 ExecStart=/home/trader/denny-quant/.venv/bin/python depeg_alert.py
 Restart=always
 RestartSec=30

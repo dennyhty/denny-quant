@@ -348,10 +348,14 @@ systemctl enable --now binance-trader@testnet
 
 ## 穩定幣脫鉤通知（2026-12-31，只通知、不下單）
 
-幣安現貨的美元穩定幣（USDC、FDUSD、USD1、USDE、PYUSD、TUSD、USDP、DAI、RLUSD、BUSD、USDS、BFUSD、XUSD）對 USDT 跌到 0.97 以下（低於 1 超過 3%），推一則 Telegram：價格、同時偏離的其他穩定幣、BTC 24 小時漲跌、最近 7 天幣安公告（最新消息、下架兩類）有沒有提到這個幣。
+幣安現貨的美元穩定幣（USDC、FDUSD、USD1、USDE、PYUSD、TUSD、RLUSD、USDS、BFUSD、XUSD（只監控目前有買賣盤的對；用買賣盤中間價，不用最後成交價））對 USDT 跌到 0.97 以下（低於 1 超過 3%），推一則 Telegram：價格、同時偏離的其他穩定幣、BTC 24 小時漲跌、最近 7 天幣安公告（最新消息、下架兩類）有沒有提到這個幣。
 **程式查不到可靠原因時會明講，不猜**（發行方出了什麼事，公開資料抓不到）。為什麼不自動下單：回測 39 筆、獲利幾乎都來自 6 次大脫鉤，沒過關（`papers-products` 研究）。
 
 - 規則：連續 2 次輪詢（約 2 分鐘）都低於 0.97 才通知；通知過後再跌 3 個點才推更新；回到 0.985 以上推一則「結束」；連續 30 分鐘抓不到價格推一次「監控壞了」。
 - 程式：`depeg_alert.py`（`--dry-run` 只印價格；`--once` 跑一輪）、`denny_quant/alerts/depeg.py`。狀態存 `trader_state/depeg.json`。
-- 安裝（需要 Denny 同意，**不會重啟交易程式**，是獨立服務）：`sudo cp deploy/depeg-alert.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now depeg-alert`；用 `/home/trader/trader.env` 裡的 Telegram 變數，不碰金鑰。
+- 安裝（需要 Denny 同意；要 root，deploy 帳號的 sudo 只有 trader-update；**不會重啟交易程式**，是獨立服務）：
+  1. `sudo -u trader git -C /home/trader/denny-quant pull`（只更新檔案，不重啟；或等下次 trader-update）
+  2. 專用 env，只放 Telegram 兩個變數：`sudo sh -c 'grep -E "^TELEGRAM_(BOT_TOKEN|CHAT_ID)=" /home/trader/trader.env > /home/trader/depeg.env && chown trader: /home/trader/depeg.env && chmod 600 /home/trader/depeg.env'`
+  3. 先乾跑：`sudo -u trader sh -c 'cd /home/trader/denny-quant && .venv/bin/python depeg_alert.py --dry-run'`（應印出各穩定幣價格，約 1.000）
+  4. `sudo cp deploy/depeg-alert.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now depeg-alert`
 - 停用：`sudo systemctl disable --now depeg-alert`。還原：刪掉這個 PR 的檔案即可，沒有改到任何交易程式。

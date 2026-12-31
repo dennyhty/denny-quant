@@ -22,7 +22,7 @@ import requests
 SPOT = "https://api.binance.com"
 CMS = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query"
 CATALOGS = {49: "最新消息", 161: "下架"}   # 不看 93（活動）：它常常只是「持有 USDC 瓜分獎勵」之類的促銷，會誤導
-STABLES = ("USDC", "FDUSD", "USD1", "USDE", "PYUSD", "TUSD", "USDP", "DAI", "RLUSD", "BUSD", "USDS", "BFUSD", "XUSD")
+STABLES = ("USDC", "FDUSD", "USD1", "USDE", "PYUSD", "TUSD", "RLUSD", "USDS", "BFUSD", "XUSD")
 ALERT_BELOW = 0.97      # 低於 1 超過 3%
 RECOVER_ABOVE = 0.985   # 回到這之上才算結束，之後再跌破才會再通知（避免在 0.97 附近來回洗版）
 WORSE_BY = 0.03         # 已通知過後，再跌 3 個點（例如 0.95 → 0.92）再推一次更新
@@ -33,11 +33,18 @@ SITE_ERR_AFTER = 1800   # 連續抓不到價格超過這麼久（秒）推一次
 
 
 def fetch_prices(session=requests) -> dict[str, float]:
-    r = session.get(f"{SPOT}/api/v3/ticker/price", timeout=15)
+    """用買賣盤中間價，不用最後成交價：冷門的對可能很久沒成交，一筆怪單會讓「最後成交價」連續兩次都低於門檻。
+    已下架的對買賣盤是 0，會被丟掉。"""
+    r = session.get(f"{SPOT}/api/v3/ticker/bookTicker", timeout=15)
     r.raise_for_status()
     data = r.json()
     want = {f"{s}USDT": s for s in STABLES}
-    out = {want[d["symbol"]]: float(d["price"]) for d in data if d["symbol"] in want}
+    out = {}
+    for d in data:
+        if d["symbol"] in want:
+            bid, ask = float(d["bidPrice"]), float(d["askPrice"])
+            if bid > 0 and ask > 0:
+                out[want[d["symbol"]]] = (bid + ask) / 2
     if not any(0.5 < p < 1.5 for p in out.values()):
         raise ValueError("穩定幣報價全部不見或離譜，不當真")
     return out
@@ -115,24 +122,27 @@ class Monitor:
 
     def _save(self) -> None:
         if self.path:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(self.state))
+            try:  # 存不了檔（磁碟滿、權限）不能讓通知跟著失效；最壞是重開機後重複通知
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self.path.write_text(json.dumps(self.state))
+            except OSError as e:
+                print(f"穩定幣脫鉤監控存不了狀態檔：{type(e).__name__}")
 
     def step(self, prices: dict[str, float], now_ms: int, get_news=lambda: None, get_btc=lambda: None):
         """回傳 [(幣, 訊息)]。呼叫端送成功後要呼叫 confirm_sent(幣, 價格)，送失敗就不呼叫，下一輪會再試。"""
         out = []
         for coin, p in prices.items():
-            if not 0.2 < p < 1.5:
+            if not 0 < p < 1.5:
                 continue  # 離譜報價（壞資料）不理
             alerted = self.state["alerted"].get(coin)
             if p >= RECOVER_ABOVE:
                 self.state["below"].pop(coin, None)
-                if alerted:
-                    self.state["alerted"].pop(coin)
+                if alerted:  # 不在這裡清 alerted：送成功後 confirm_sent 才清，送失敗下一輪再試
                     out.append((coin, f"✅ {coin}/USDT 回到 {p:.4f}，脫鉤結束（只通知，程式沒有下單）", None))
                 continue
             if alerted:
                 if p >= alerted["price"] - WORSE_BY:
+                    self.state["below"].pop(coin, None)
                     continue  # 通知過了，沒有比上次更糟 3 個點
             elif p >= ALERT_BELOW:
                 self.state["below"].pop(coin, None)
@@ -146,33 +156,48 @@ class Monitor:
         return out
 
     def confirm_sent(self, coin: str, price: float | None, now_ms: int) -> None:
-        if price is None:
-            return  # 回復通知：alerted 已經在 step 清掉
+        if price is None:  # 回復通知送成功
+            self.state["alerted"].pop(coin, None)
+            self._save()
+            return
         self.state["alerted"][coin] = {"price": price, "time": now_ms}
         self.state["below"].pop(coin, None)
         self._save()
 
 
+def send_strict(text: str, token: str, chat_id: str) -> bool:
+    """送 Telegram：任何錯誤（含逾時）都算沒送到，下一輪重送。罕見又重要的通知，重複一則比漏掉好。"""
+    import urllib.parse
+    import urllib.request
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    body = urllib.parse.urlencode({"chat_id": chat_id, "text": text, "disable_web_page_preview": "true"}).encode()
+    for _ in range(3):
+        try:
+            urllib.request.urlopen(url, body, timeout=20).read()
+            return True
+        except Exception as e:  # 只印類型，不印含 token 的網址
+            print(f"Telegram 送出失敗：{type(e).__name__} {getattr(e, 'code', '')}")
+            time.sleep(3)
+    return False
+
+
 def run(token: str, chat_id: str, state_path: Path, poll: float = 60.0, once: bool = False) -> None:
-    from signal_telegram import send
     mon, err_since, err_sent = Monitor(state_path), None, False
     while True:
         now = int(time.time() * 1000)
         try:
             prices = fetch_prices()
-            if err_since and err_sent:
-                send(["✅ 穩定幣脫鉤監控恢復正常"], token, chat_id)
-            err_since = err_sent = None
             for coin, text, price in mon.step(prices, now, lambda: fetch_news(now), fetch_btc_24h):
-                ok, _ = send([text], token, chat_id)
-                if ok:
+                if send_strict(text, token, chat_id):
                     mon.confirm_sent(coin, price, now)
+            if err_sent:
+                send_strict("✅ 穩定幣脫鉤監控恢復正常", token, chat_id)
+            err_since, err_sent = None, False  # 整輪成功才算恢復
         except Exception as e:  # 不要因為一次失敗就掛掉；錯誤訊息只印類型
             print(f"穩定幣脫鉤監控這輪失敗：{type(e).__name__}")
             err_since = err_since or time.time()
             if not err_sent and time.time() - err_since > SITE_ERR_AFTER:
-                ok, _ = send(["⚠️ 穩定幣脫鉤監控超過 30 分鐘抓不到幣安價格，這段時間不會收到脫鉤通知"], token, chat_id)
-                err_sent = bool(ok)
+                err_sent = send_strict("⚠️ 穩定幣脫鉤監控超過 30 分鐘出錯（抓不到幣安價格或其他錯誤），這段時間不會收到脫鉤通知", token, chat_id)
         if once:
             return
         time.sleep(poll)
