@@ -54,6 +54,18 @@ def feed(buf, n, st, hist, sell, buy, t0, nbar, rb, rn, rs, ru, m):
                     ch = buf[i]
                     if ch == 46:
                         dot = True
+                    elif ch == 69 or ch == 101:  # 科學記號 1.54E7（數量 >= 一千萬時會出現）
+                        i += 1
+                        neg, e = buf[i] == 45, 0
+                        if buf[i] == 45 or buf[i] == 43:
+                            i += 1
+                        while 48 <= buf[i] <= 57:
+                            e = e * 10 + (buf[i] - 48)
+                            i += 1
+                        if buf[i] != 44:
+                            return -1
+                        v *= 10.0 ** (-e if neg else e)
+                        break
                     elif 48 <= ch <= 57:
                         v = v * 10 + (ch - 48)
                         if dot:
@@ -207,6 +219,7 @@ def pool_months(back: int = 0) -> list[tuple[str, str]]:
 def ticks(workers: int) -> None:
     (LOCAL / "ticks").mkdir(parents=True, exist_ok=True)
     jobs = pool_months()
+    jobs += [x for x in pool_months(1) if x not in set(jobs)]  # 前一個月暖身
     t = time.time()
     with ProcessPoolExecutor(workers) as ex:
         for i, r in enumerate(ex.map(one, jobs), 1):
