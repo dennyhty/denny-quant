@@ -27,6 +27,27 @@ def test_coins_from_titles():
     assert list(k) == ["promo", "", "margin", "", "loan"]
 
 
+def test_loan_formats_from_review():
+    f = e3.loan_coins
+    assert f("Binance Loans Adds CTK as a Borrowable Asset and Removes BCH as Collateral Options", "") == {"CTK"}
+    body = ("Binance has added the following loanable assets and collateral assets on Flexible Loan and VIP Loan:  New Loanable Assets New Collateral "
+            "Assets Flexible Loan CRV, VET, SXP DOT,  SOL, SUI VIP Loan SYN, ANT EDU, LQTY Please refer to Loan Data")
+    assert f("New Loanable Assets & Collateral Assets Available on Flexible Loan & VIP Loan (2023-05-25)", body) == {"CRV", "VET", "SXP", "SYN", "ANT"}
+    body = "Binance VIP Loan has added  SUI and EDU  as new loanable assets, and  ALGO, BAND and SUSHI  as new collateral assets. Please refer to"
+    assert f("Binance VIP Loan Adds SUI, EDU as New Loanable Assets, and ALGO, BAND as New Collateral Assets", body) == {"SUI", "EDU"}
+    body = "Products New Loanable Asset Binance Loans (Flexible Rate) Vana (VANA) VIP Loan Simon's Cat (1000CAT), and Vana (VANA) Please Note: x"
+    assert f("New Loanable Assets Available on Binance Loans (Flexible Rate) and VIP Loan - 2024-12-18", body) == {"VANA", "1000CAT"}
+
+
+def test_split_adjusted_price_is_undone(monkeypatch):
+    monkeypatch.setattr(e3, "START", pd.Timestamp("2000-01-01"))
+    d = flat()
+    cut = d.index[40]
+    p = e3.Px(d, [(int(cut.timestamp()) + 48600, 0.1)])       # 之後 10 併 1：之前真正股價是 10，不是 100
+    assert p.raw_c[39] == pytest.approx(10) and p.raw_c[40] == 100
+    assert e3.stock_book({"X": p}, {"X": [30]}, (-1, 0, 4, True), 10, 20).empty
+
+
 def flat(n=60, px=100.0):
     ix = pd.bdate_range("2020-01-01", periods=n)
     return pd.DataFrame({"open": px, "high": px + 1, "low": px - 1, "close": px}, index=ix)   # ATR = 2，1R = 6%

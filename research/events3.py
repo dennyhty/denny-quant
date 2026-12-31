@@ -70,19 +70,53 @@ def promo_coins(title: str, bases: set[str]) -> set[str]:
     return c - MAJORS - es.NOT_TRADED
 
 
+_RUN = r"(\b[A-Z0-9]{1,12}\b(?:(?:\s*,\s*and\s+|\s*[,&]\s*|\s+and\s+)[A-Z0-9]{1,12}\b)*)"   # 分隔號必填，避免回溯爆炸
+_KIND = r"(?:[Ll]oanable|[Bb]orrowable)"
+
+
+def _tickers(txt: str) -> set[str]:
+    return set(re.findall(r"\b[A-Z0-9]{1,12}\b", txt)) - WORDS - es.NOT_TRADED
+
+
 def loan_coins(title: str, body: str) -> set[str]:
-    """新增的可借資產（不含抵押資產）。"""
-    if "Earn" in title or ("Collateral" in title and not re.search("oanable|orrowable", title)):
+    """新增的可借資產（不含抵押資產、不含移除的）。四種寫法：「X, Y as New Loanable」「Borrowable Assets X, Y」、兩欄表格、只列全名的清單。"""
+    if re.search(r"\bEarn\b", title):
         return set()
-    txt = (body or "").split("Please ")[0]
-    seg = " ".join(re.findall(r"\badded\b((?:(?!\badded\b|ollateral).)*?)as (?:a )?new (?:loanable|borrowable)", txt))
-    seg += " " + " ".join(re.findall(r"New Loanable Assets?(.*)", txt)).split("Collateral")[0]
-    head = re.split(r"(?:,| and| &)\s*(?:[A-Z0-9, ]+ )?(?:and More )?as New Collateral|Collateral", title)[0]
-    return set(re.findall(r"\b[A-Z0-9]{1,12}\b", head + " " + seg)) - WORDS - es.NOT_TRADED
+    txt = re.split(r"Please (?:refer|[Nn]ote)|What Is Binance", body or "")[0]
+    got: set[str] = set()
+    for t in (title, txt):
+        for r in re.findall(_RUN + r"\s*(?:and More )?as (?:a )?(?:[Nn]ew )?\s*" + _KIND, t):
+            got |= _tickers(r)
+        for r in re.findall(_KIND + r" Assets? " + _RUN, t):
+            got |= _tickers(r)
+        for r in re.findall(r"\b[Aa]dd(?:s|ed)\b((?:(?!\b[Aa]dd(?:s|ed)\b|ollateral).)*?)\bas (?:a )?(?:[Nn]ew )?" + _KIND, t):   # 「全名 (代號)」
+            got |= set(es.paren_tickers(r)) - WORDS - es.NOT_TRADED
+    m = re.search(r"New Loanable Assets? New Collateral Assets?(.*)", txt)
+    if m:  # 每列「產品 可借清單 抵押清單」，兩份清單之間沒有逗號
+        for r in re.findall(r"(?:Flexible Loan|VIP Loan|\(Flexible Rate\))\s+([A-Z0-9]+(?:,\s*[A-Z0-9]+)*)", m.group(1)):
+            got |= _tickers(r)
+    for seg in re.findall(r"New Loanable Assets?(.*)", txt):
+        got |= set(es.paren_tickers(seg.split("Collateral")[0])) - WORDS - es.NOT_TRADED
+    return got
 
 
-def margin_coins(title: str) -> set[str]:
-    return set(re.findall(r"\b[A-Z0-9]{1,12}\b", re.sub(r"[A-Z0-9]+/[A-Z0-9]+", "", title))) - WORDS - es.NOT_TRADED
+def margin_coins(title: str, body: str = "") -> set[str]:
+    """第一次開放槓桿借幣的幣：標題點名的（去掉交易對），加內文「added X as new borrowable」。"""
+    got = _tickers(re.sub(r"[A-Z0-9]+/[A-Z0-9]+", "", title))
+    for r in re.findall(_RUN + r"\s*as (?:a )?new\s+borrowable", body or ""):
+        got |= _tickers(r)
+    return got
+
+
+MARGIN_TITLE = r"(?i)Margin"
+MARGIN_NOT = r"(?i)Delist|Removal|Tier|Futures|Collateral|COIN-M|USDⓈ|-Margined|Competition|Portfolio|Maintenance|Upgrade"
+
+
+def margin_notices() -> pd.DataFrame:
+    """2019 起所有開放槓桿的公告標題（時間順）。"""
+    a = pd.concat([pd.read_csv(raw(f"cat{c}.csv")) for c in (48, 49, 93)]).drop_duplicates("code")
+    t = a["title"]
+    return a[t.str.contains(MARGIN_TITLE) & ~t.str.contains(MARGIN_NOT)].sort_values("release")
 
 
 def clean() -> dict[str, pd.DataFrame]:
@@ -98,12 +132,22 @@ def clean() -> dict[str, pd.DataFrame]:
             continue
         for c in sorted(promo_coins(r.title, bases)):
             out["P"].append((r.release, c, r.code, p[0], p[1], r.title))
-    for key, kind in (("M1", "margin"), ("M2", "loan")):
-        seen: set[str] = set()
-        for r in w[w["kind"] == kind].itertuples():
-            for c in sorted((margin_coins(r.title) if kind == "margin" else loan_coins(r.title, body[r.code])) - seen):
-                seen.add(c)
-                out[key].append((r.release, c, r.code, 0, 0, r.title))
+    seen: set[str] = set()
+    for r in margin_notices().itertuples():
+        pairs = {x for x in re.findall(r"\b([A-Z0-9]{1,12})/[A-Z0-9]+", r.title)}
+        new = set() if re.search(r"\bEarn\b", r.title) else margin_coins(r.title, body.get(r.code, "")) - seen - pairs   # Earn 那類 = 新幣上市同時開放，不算
+        for c in sorted(new):
+            out["M1"].append((r.release, c, r.code, 0, 0, r.title))
+        seen |= margin_coins(r.title, body.get(r.code, "")) | pairs
+    seen = set()
+    for r in w[w["kind"] == "loan"].itertuples():
+        for x in re.findall(r"(?:Promotion|Promo) (?:[Ff]or|on) (.*)", r.title):   # 已經可借的幣才會有利率優惠
+            seen |= _tickers(x)
+        if re.search(r"\bEarn\b", r.title):   # 新幣上市同時開放
+            seen |= set(es.paren_tickers(r.title))
+        for c in sorted(loan_coins(r.title, body[r.code]) - seen):
+            seen.add(c)
+            out["M2"].append((r.release, c, r.code, 0, 0, r.title))
     first: dict[str, int] = {}
     for k, v in json.loads(raw("upbit_other_first.json").read_text()).items():
         if v:
@@ -111,6 +155,11 @@ def clean() -> dict[str, pd.DataFrame]:
             first[b] = min(es.ms(v), first.get(b, 9 * 10**15))
     t0 = ex.upbit_t0()
     krw = {a.split("-")[1]: int(t) for a, t in zip(t0["market"], t0["t0"])}
+    kd = pd.read_csv(data_dir("upbit") / "krw_first_day.csv").dropna(subset=["first_day"])   # 含 2020 以前就開的韓元市場
+    for a, t in zip(kd["market"], kd["first_day"]):
+        krw.setdefault(a.split("-")[1], es.ms(t))
+    for k in json.loads(raw("upbit_other_pre2020.json").read_text()):   # 2020 以前就有 BTC／USDT 市場
+        first.pop(k.split("-")[1], None)
     for b, t in first.items():
         why = "" if not (b in krw and krw[b] <= t + 7 * DAY) else "韓元先開" if krw[b] <= t else "韓元 7 天內開"
         if b not in MAJORS | es.NOT_TRADED:
@@ -157,8 +206,8 @@ def run_crypto(name: str, base: pd.DataFrame) -> dict:
     real = tr[(tr["src"] == "real") & ~tr["nofund"].astype(bool)]
     row.update(years=yearly(real["entry"], real["r"]), funnel=json.dumps(tr.attrs["funnel"], ensure_ascii=False))
     if name == "U1":
-        raw_ev = pd.read_csv(OUT / f"events3_events_U_{TAG}.csv", keep_default_na=False, dtype={"ann": str})
-        x = es.run_config(c, raw_ev[raw_ev["title"] != "韓元先開"], controls=False)
+        every = pd.read_csv(OUT / f"events3_events_U_{TAG}.csv", keep_default_na=False, dtype={"ann": str})
+        x = es.run_config(c, every[every["title"] != "韓元先開"], controls=False)
         row["with_krw_after"] = f"{es.mean_of(x, 'real'):+.3f}（{len(x)}）"
     (OUT / f"events3_gate_{name}_{TAG}.md").write_text(md, encoding="utf-8")
     real.drop(columns=["src"]).to_csv(f"output/events3_{name}.csv", index=False)
@@ -179,8 +228,13 @@ START = pd.Timestamp("2015-01-01")
 class Px:
     """單一股票日線。r(i, x, ...)：第 i 根進場、第 x 根出場。"""
 
-    def __init__(self, d: pd.DataFrame):
+    def __init__(self, d: pd.DataFrame, splits=()):
+        """splits：[(unix 秒, 比例)]；Yahoo 價格還原過分割，raw_c 是當時真正看到的收盤價。"""
         self.ix = d.index
+        f = np.ones(len(d))
+        for t, ratio in splits:
+            f[d.index < pd.Timestamp(t, unit="s").normalize()] *= ratio
+        self.raw_c = d["close"].to_numpy(float) * f
         self.o, self.h, self.l, self.c = (d[k].to_numpy(float) for k in ("open", "high", "low", "close"))
         pc = d["close"].shift()
         self.atr = pd.concat([d["high"] - d["low"], (d["high"] - pc).abs(), (d["low"] - pc).abs()], axis=1).max(axis=1).rolling(20).mean().to_numpy()
@@ -209,7 +263,8 @@ class Px:
 def stock_px(t: str) -> Px | None:
     from research.earnings_drift import prices
     d = prices(t)
-    return Px(d) if len(d) > 300 else None
+    sp = json.loads(raw("splits.json").read_text()).get(t, [])
+    return Px(d, sp) if len(d) > 300 else None
 
 
 def reaction_days(p: Px, stamps) -> np.ndarray:
@@ -252,14 +307,14 @@ STOCK_NB = {"S1": [("前4日", (1, -4, -1, False)), ("前11日", (1, -11, -1, Fa
 STOCK_NB["N2"] = STOCK_NB["N1"]
 
 
-def stock_book(px: dict, days: dict, spec: tuple, slip: float) -> pd.DataFrame:
+def stock_book(px: dict, days: dict, spec: tuple, slip: float, min_px: float) -> pd.DataFrame:
     side, a, b, at_open = spec
     rows = []
     for t, ds in days.items():
         p, last = px[t], -1
         for d in ds:
             i, x = d + a, d + b
-            if i <= last or i < 21 or i >= len(p.ix) or p.ix[i] < START or p.c[i - 1] < 5:
+            if i <= last or i < 21 or i >= len(p.ix) or p.ix[i] < START or p.raw_c[i - 1] < min_px:
                 continue
             r = p.trade(i, x, side, at_open, slip)
             if r:
@@ -268,7 +323,7 @@ def stock_book(px: dict, days: dict, spec: tuple, slip: float) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def stock_controls(px: dict, days: dict, main: pd.DataFrame, spec: tuple, slip: float) -> list[pd.DataFrame]:
+def stock_controls(px: dict, days: dict, main: pd.DataFrame, spec: tuple, slip: float, min_px: float) -> list[pd.DataFrame]:
     side, a, b, at_open = spec
     span, rng = b - a, np.random.default_rng(20261231)
     same, mkt = [], []
@@ -277,7 +332,7 @@ def stock_controls(px: dict, days: dict, main: pd.DataFrame, spec: tuple, slip: 
         p, bad = px[r.symbol], np.asarray(days[r.symbol])
         lo, n = max(21, int(p.ix.searchsorted(START))), 0
         for i in rng.integers(lo, len(p.ix) - span - 1, 40):
-            if np.abs(bad - (i - a)).min() > 10 and p.c[i - 1] >= 5 and (q := p.trade(int(i), int(i) + span, side, at_open, slip)):
+            if np.abs(bad - (i - a)).min() > 10 and p.raw_c[i - 1] >= min_px and (q := p.trade(int(i), int(i) + span, side, at_open, slip)):
                 same.append({"symbol": r.symbol, **q})
                 n += 1
                 if n == 5:
@@ -286,7 +341,7 @@ def stock_controls(px: dict, days: dict, main: pd.DataFrame, spec: tuple, slip: 
         for t in rng.permutation(names):
             o = px[t]
             j = int(o.ix.searchsorted(r.time))
-            if t != r.symbol and 21 <= j < len(o.ix) and o.ix[j] == r.time and o.c[j - 1] >= 5 and (q := o.trade(j, j + span, side, at_open, slip)):
+            if t != r.symbol and 21 <= j < len(o.ix) and o.ix[j] == r.time and o.raw_c[j - 1] >= min_px and (q := o.trade(j, j + span, side, at_open, slip)):
                 mkt.append({"symbol": t, **q})
                 n += 1
                 if n == 5:
@@ -304,11 +359,11 @@ def gate_frame(d: pd.DataFrame) -> pd.DataFrame:
 
 def run_stock(name: str, base: pd.DataFrame) -> dict:
     from research.validation_gate import GateConfig, evaluate, report_md
-    slip = 10.0 if name[0] == "N" else 5.0
+    slip, min_px = (10.0, 5.0) if name[0] == "N" else (5.0, 0.0)
     px, days = stock_events(name)
-    tr = stock_book(px, days, STOCK[name], slip)
-    ctl = stock_controls(px, days, tr, STOCK[name], slip)
-    nbs = [(nm, stock_book(px, days, s, slip)) for nm, s in STOCK_NB[name]]
+    tr = stock_book(px, days, STOCK[name], slip, min_px)
+    ctl = stock_controls(px, days, tr, STOCK[name], slip, min_px)
+    nbs = [(nm, stock_book(px, days, s, slip, min_px)) for nm, s in STOCK_NB[name]]
     res = evaluate(gate_frame(tr), baseline=base, random_baseline=[gate_frame(c) for c in ctl],
                    cfg=GateConfig(family_trials=FAMILY[name[0]], risk=0.003), neighbors=[gate_frame(n) for _, n in nbs])
     (OUT / f"events3_gate_{name}_{TAG}.md").write_text(report_md(res, name), encoding="utf-8")

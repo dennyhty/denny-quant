@@ -60,16 +60,20 @@ def notices() -> None:
 
 def upbit() -> None:
     """BTC、USDT 市場的第一根 10 分 K（月 K → 日 K → 10 分 K）。"""
-    url, out = "https://api.upbit.com/v1/", {}
+    url, out, early = "https://api.upbit.com/v1/", {}, {}
     page = lambda unit, m, n, to=None: es.get_json(f"{url}candles/{unit}", {"market": m, "count": n, **({"to": to} if to else {})}, 0.35) or []
     old = lambda c: min(x["candle_date_time_utc"] for x in c)
     after = lambda t, days: (pd.Timestamp(t) + pd.Timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for m in [x["market"] for x in es.get_json(url + "market/all")]:
-        if m.startswith("KRW-") or not es.has_perp(m.split("-")[1]) or not (c := page("months", m, 200)) or old(c) < "2020":
+        if m.startswith("KRW-") or not es.has_perp(m.split("-")[1]) or not (c := page("months", m, 200)):
+            continue
+        if old(c) < "2020":
+            early[m] = old(c)
             continue
         day = old(page("days", m, 40, after(old(c), 32)))
         t = [x["candle_date_time_utc"] for x in page("minutes/10", m, 150, after(day, 1)) if x["candle_date_time_utc"] >= day]
         out[m] = min(t) if t else None
+    es.save(raw("upbit_other_pre2020.json"), early)
     es.save(raw("upbit_other_first.json"), out)
 
 
@@ -110,11 +114,22 @@ def sec() -> None:
     es.save(raw("sec_forms.json.gz"), out)
 
 
+def splits() -> None:
+    """股票分割（Yahoo 月線事件），還原當時股價用。"""
+    out, q = {}, {"period1": 1388534400, "period2": int(time.time()), "interval": "1mo", "events": "split"}
+    for t in es.load(raw("sec_forms.json.gz"), {}):
+        r = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{t}", params=q, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+        if r.status_code == 200:
+            ev = r.json()["chart"]["result"][0].get("events", {}).get("splits", {})
+            out[t] = [[v["date"], v["numerator"] / v["denominator"]] for v in ev.values()]
+    es.save(raw("splits.json"), out)
+
+
 def main() -> None:
     for c in (93, 128, 48, 49):
         if not raw(f"cat{c}.csv").exists():
             titles(c)
-    for name, fn in (("want.pkl", notices), ("upbit_other_first.json", upbit), ("llama_fees.json.gz", fees), ("sec_forms.json.gz", sec)):
+    for name, fn in (("want.pkl", notices), ("upbit_other_first.json", upbit), ("llama_fees.json.gz", fees), ("sec_forms.json.gz", sec), ("splits.json", splits)):
         if not raw(name).exists():
             fn()
             print(name, "完成", flush=True)
