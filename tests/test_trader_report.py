@@ -1,6 +1,8 @@
 import math
 
-from research.trader_report import build, day_cluster_se, stats, to_md
+import pytest
+
+from research.trader_report import account_risk, build, day_cluster_se, stats, stop_r, to_md
 
 DAY = 86_400_000
 NOW = 100 * DAY
@@ -72,3 +74,53 @@ def test_demotion_is_looser_when_days_are_correlated():
 def test_markdown_renders_empty_window():
     md = to_md(build(feed([]), "day", NOW))
     assert "沒有已平倉的單" in md and "## paper" in md
+
+
+def pos(side="LONG", entry=100.0, stop=90.0, tps=(110.0, 130.0, 150.0), hits=0, **kw):
+    return {"symbol": "BTCUSDT", "side": side, "entry": entry, "stop": stop, "tps": list(tps), "tps_hit": hits,
+            "strategy": "vegas_trend", "r_est": 0.0, "mark": entry} | kw
+
+
+def test_stop_r_before_any_take_profit():
+    assert stop_r(pos()) == -1
+    assert stop_r(pos("SHORT", stop=130.0, tps=(), strategy="delist_short")) == -1
+    assert stop_r(pos(mark=105.0, r_est=0.5)) == pytest.approx(-1)
+    assert stop_r(pos(stop=101.0)) is None   # 止損在獲利側卻說沒到過止盈：資料不對，不猜
+
+
+def test_stop_r_uses_real_position_size():
+    # 回撤減半：現在漲 2R 只賺 1R → 打到止損賠 0.5R；靠近進場推不準時用 risk_mult
+    assert stop_r(pos(mark=120.0, r_est=1.0, risk_mult=0.5)) == pytest.approx(-0.5)
+    assert stop_r(pos(mark=100.1, r_est=0.005, risk_mult=0.5)) == pytest.approx(-0.5, abs=0.01)
+    # 最小下單量被放大成 3 倍
+    assert stop_r(pos("SHORT", stop=130.0, tps=(), strategy="upbit_listing", mark=85.0, r_est=1.5)) == pytest.approx(-3)
+    assert stop_r(pos(stop=100.0, hits=1, mark=120.0, r_est=0.875, risk_mult=0.5)) == pytest.approx(0.125)
+
+
+def test_stop_r_after_take_profits_keeps_booked_gain():
+    # 到過 1R：平 1/4 賺 0.25R；剩 3/4 現在 +2R，共 1.75R；止損在保本 → 只剩 0.25R
+    assert stop_r(pos(stop=100.0, hits=1, mark=120.0, r_est=1.75)) == pytest.approx(0.25)
+    # 空單到過 1R、3R：0.25 + 0.75，剩一半現在 +4R，共 3R；止損移到 1R → 1 + 0.5
+    assert stop_r(pos("SHORT", stop=90.0, tps=(90.0, 70.0, 50.0), hits=2, mark=60.0, r_est=3.0)) == pytest.approx(1.5)
+    # 日線吞沒平一半
+    assert stop_r(pos(stop=100.0, tps=(110.0,), hits=1, mark=140.0, r_est=2.5, strategy="engulf_1d")) == pytest.approx(0.5)
+
+
+def test_stop_r_unknown_when_data_missing():
+    assert stop_r(pos(hits=1, mark=None)) is None
+    assert stop_r(pos(hits=1, strategy="new_listing")) is None
+
+
+def test_account_risk_separates_pending_and_unknown():
+    k = account_risk([pos(), pos("SHORT", stop=110.0), pos(pending=True), pos(hits=1, strategy="x", symbol="AUSDT"),
+                      pos(stop=100.0, hits=1, mark=120.0, r_est=1.75)])
+    assert (k["long"], k["short"], k["pending"], k["before_first_tp"]) == (3, 1, 1, 2)
+    assert k["now_r"] == pytest.approx(1.75) and k["all_stops_r"] == pytest.approx(-1.75) and k["unknown"] == ["AUSDT"]
+
+
+def test_markdown_shows_account_risk():
+    f = feed([])
+    f["books"]["paper"]["positions"] = [pos(), pos(hits=1, strategy="x", symbol="AUSDT"), pos(pending=True)]
+    md = to_md(build(f, "day", NOW))
+    assert "多單 2 張、空單 0 張" in md and "少約 1.0R" in md and "AUSDT" in md and "1 張掛單" in md
+    assert "帳戶總風險" not in to_md(build(feed([]), "day", NOW))

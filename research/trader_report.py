@@ -81,6 +81,44 @@ def strategy_of(row: dict) -> str:
     return row.get("strategy") or "vegas_trend"
 
 
+# 每個止盈平掉的比例、第一個止盈 = 1R。沒列的策略到過止盈後，公開資料推不出剩多少倉位。
+TP_SHARE = {"vegas_trend": 0.25, "engulf_1d": 0.5}
+
+
+def stop_r(p: dict) -> float | None:
+    """這張單如果現在直接打到目前止損，整張單最後約賺賠幾 R（以進場價算，含已止盈的部分；不含手續費、滑價、跳空）。
+    1R = 標準風險（權益 x 0.3%）。實際部位可能比標準大或小（回撤減半、最小下單量），用浮動損益反推；
+    離進場太近推不準時用 risk_mult。推不出來就回傳 None，不猜。"""
+    hits, tps = int(p.get("tps_hit") or 0), p.get("tps") or []
+    d = 1 if p["side"] == "LONG" else -1
+    if p.get("mark") is None or p.get("r_est") is None:
+        return None
+    share = TP_SHARE.get(strategy_of(p)) if hits else 0.0
+    if share is None or (hits and not tps):
+        return None
+    dist = abs(tps[0] - p["entry"]) if hits else d * (p["entry"] - p["stop"])  # 還沒到過止盈：止損還在原位
+    if dist <= 0:
+        return None
+
+    def x(price: float) -> float:
+        return d * (price - p["entry"]) / dist
+    left = max(0.0, 1 - share * hits)
+    now = sum(share * x(t) for t in tps[:hits]) + left * x(p["mark"])  # 標準大小時現在該有的 R
+    size = p["r_est"] / now if abs(now) >= 0.1 and p["r_est"] / now > 0 else (p.get("risk_mult") or 1.0)
+    return p["r_est"] + size * left * (x(p["stop"]) - x(p["mark"]))
+
+
+def account_risk(positions: list[dict]) -> dict:
+    """整個帳戶的風險：多空張數、全部打到目前止損會比現在少幾 R。掛單中（還沒成交）的另外算。"""
+    held = [p for p in positions if not p.get("pending")]
+    est = [(p, stop_r(p)) for p in held]
+    known = [(p["r_est"], v) for p, v in est if v is not None]
+    return {"long": sum(p["side"] == "LONG" for p in held), "short": sum(p["side"] == "SHORT" for p in held),
+            "pending": len(positions) - len(held), "before_first_tp": sum(not p.get("tps_hit") for p in held),
+            "now_r": sum(a for a, _ in known), "all_stops_r": sum(v for _, v in known),
+            "unknown": [p["symbol"] for p, v in est if v is None]}
+
+
 def build(feed: dict, window: str, now_ms: float | None = None) -> dict:
     now_ms = now_ms or time.time() * 1000
     days = WINDOWS[window]
@@ -108,7 +146,7 @@ def build(feed: dict, window: str, now_ms: float | None = None) -> dict:
         books[name] = {"window": stats(rows), "all_time": allst, "by_strategy": by_strategy, "open_positions": len(b.get("positions", [])),
                        "open": [{k: p.get(k) for k in ("symbol", "interval", "side", "entry", "stop", "tps_hit", "unrealized_r") if k in p}
                                 for p in b.get("positions", [])],
-                       "notes": notes, "processed": b.get("processed")}
+                       "risk": account_risk(b.get("positions", [])), "notes": notes, "processed": b.get("processed")}
     return {"window": window, "generated": feed.get("generated"), "baseline": {"mean_r": BASELINE_R, "win_rate": BASELINE_WIN}, "books": books}
 
 
@@ -133,6 +171,15 @@ def to_md(rep: dict) -> str:
                     lines.append(f"  - {sname}：累積 {sa['trades']} 筆，勝率 {sa['win_rate']:.0%}，每筆 {sa['mean_r']:+.3f}R，"
                                  f"合計 {sa['sum_r']:+.2f}R（期間 {sb['window']['trades']} 筆）")
         lines.append(f"- 目前持倉 {b['open_positions']} 張")
+        k = b["risk"]
+        if k["long"] + k["short"]:
+            lines.append(f"- 帳戶總風險：多單 {k['long']} 張、空單 {k['short']} 張，其中 {k['before_first_tp']} 張還沒到過止盈。"
+                         f"現在全部打到止損，會比現在少約 {k['now_r'] - k['all_stops_r']:.1f}R"
+                         f"（這批單從目前約 {k['now_r']:+.1f}R 變成 {k['all_stops_r']:+.1f}R；估計，不含手續費、滑價和跳空）")
+            if k["unknown"]:
+                lines.append(f"- ⚠ {len(k['unknown'])} 張算不出打到止損的結果，沒算進去：{'、'.join(k['unknown'])}")
+        if k["pending"]:
+            lines.append(f"- 另有 {k['pending']} 張掛單還沒成交，沒算在上面（成交後一般每張多約 1R 風險）")
         for n in b["notes"]:
             lines.append(f"- ⚠ {n}")
         lines.append("")
