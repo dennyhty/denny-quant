@@ -40,13 +40,15 @@
   // ---------- 分頁 ----------
   function route() {
     const hs = location.hash;
-    const next = hs.startsWith("#perf") ? "perf" : hs.startsWith("#research") ? "research" : "signals";
+    const next = hs.startsWith("#perf") ? "perf" : hs.startsWith("#research") ? "research" : hs.startsWith("#factors") ? "factors" : "signals";
     page = next;
     document.body.classList.toggle("page-other", next !== "signals");
     $id("perf-view").classList.toggle("hidden", next !== "perf");
     $id("research-view").classList.toggle("hidden", next !== "research");
+    $id("factors-view").classList.toggle("hidden", next !== "factors");
     document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.page === next));
     if (next === "perf") { $id("subtitle").textContent = "績效"; renderPerf(); }
+    else if (next === "factors") { $id("subtitle").textContent = "多因子"; renderFactors(); }
     else if (next === "research") {
       const m = hs.match(/^#research\/(.+)$/);
       $id("subtitle").textContent = "策略研究";
@@ -465,6 +467,60 @@
     }).join("");
     const labels = bins.map(([x], i) => (Math.abs(x % 1) < 1e-6 ? `<text x="${pad + i * bw}" y="${H - 4}" class="ax">${x}R</text>` : "")).join("");
     return `<svg viewBox="0 0 ${W} ${H}" class="hist" role="img" aria-label="每筆 R 分布">${bars}${labels}</svg>`;
+  }
+
+  // ---------- 多因子：各資產最新因子分數（研究結果，不是持倉） ----------
+  let fac = null;
+  const fs = { cls: "crypto", side: "all", tier: "all", q: "", sort: "rank" };
+  const fmtS = (v) => v == null ? "–" : (v > 0 ? "+" : "") + v.toFixed(2);
+  const sCls = (v) => v == null ? "" : v >= 0.2 ? "pos" : v <= -0.2 ? "neg" : "";
+  function sparkSvg(a) {
+    const v = a.filter((x) => x != null);
+    if (v.length < 2) return "";
+    const w = 60, ht = 16, lo = -0.5, hi = 0.5;
+    const pts = a.map((x, i) => x == null ? null : `${(i / (a.length - 1) * w).toFixed(1)},${((hi - x) / (hi - lo) * ht).toFixed(1)}`).filter(Boolean);
+    return `<svg width="${w}" height="${ht}" viewBox="0 0 ${w} ${ht}"><polyline fill="none" stroke="#8a91a0" stroke-width="1.5" points="${pts.join(" ")}"/></svg>`;
+  }
+  async function renderFactors() {
+    dropCharts();
+    const el = $id("factors-view");
+    try { if (!fac) fac = await getJson("perf/factors.json"); } catch (e) { el.innerHTML = `<div class="panel">多因子資料讀不到：${h(e.message)}</div>`; return; }
+    const F = fac, cur = F.classes.find((c) => c.id === fs.cls) || F.classes[0];
+    const inCls = F.assets.filter((a) => a.cls === cur.id);
+    const tiers = [...new Set(inCls.map((a) => a.tier))];
+    el.innerHTML = `
+      <div class="panel">
+        <h3>多因子分數</h3>
+        <p class="muted">這是研究結果，不是持倉，也不會下單。每個資產每週依 6 類因子打分，分數是橫向名次（+0.5 最強、-0.5 最弱），總分前 20% 標「多」、後 20% 標「空」。資料到 ${h(F.week)}。目前整組回測沒過上線門檻。</p>
+        <div class="chips" id="f-cls">${F.classes.map((c) => `<button data-c="${c.id}" class="${c.id === cur.id ? "on" : ""}">${h(c.label)}${c.status === "pending" ? "（未測）" : ` ${F.assets.filter((a) => a.cls === c.id).length}`}</button>`).join("")}</div>
+        <p class="muted">${h(cur.note)}</p>
+      </div>
+      <div class="panel" id="f-body"></div>`;
+    el.querySelectorAll("#f-cls [data-c]").forEach((b) => b.addEventListener("click", () => { fs.cls = b.dataset.c; fs.side = fs.tier = "all"; renderFactors(); }));
+    const body = $id("f-body");
+    if (cur.status === "pending" || !inCls.length) { body.innerHTML = `<div class="empty">${h(cur.label)}還沒有測試結果，測完會放在這裡。</div>`; return; }
+    body.innerHTML = `
+      <input id="f-q" class="search" placeholder="搜尋資產（例如 BTC、SOL）" value="${h(fs.q)}">
+      <div class="chips" id="f-side">${[["all", "全部"], ["多", "看多"], ["空", "看空"], ["中性", "中性"]].map(([k, t]) => `<button data-s="${k}" class="${fs.side === k ? "on" : ""}">${t}</button>`).join("")}</div>
+      <div class="chips" id="f-tier">${["all", ...tiers].map((k) => `<button data-t="${k}" class="${fs.tier === k ? "on" : ""}">${k === "all" ? "所有市值" : "市值" + h(k)}</button>`).join("")}</div>
+      <div id="f-tbl"></div>`;
+    const draw = () => {
+      const q = fs.q.trim().toLowerCase();
+      let rows = inCls.filter((a) => (fs.side === "all" || a.side === fs.side) && (fs.tier === "all" || a.tier === fs.tier) && (!q || a.sym.toLowerCase().includes(q)));
+      const key = fs.sort;
+      rows.sort(key === "rank" ? (a, b) => a.rank - b.rank : key === "sym" ? (a, b) => a.sym.localeCompare(b.sym) : (a, b) => (b.groups[key] ?? -9) - (a.groups[key] ?? -9));
+      const th = (k, t, cls = "num") => `<th class="${cls}" data-k="${k}" style="cursor:pointer">${h(t)}${fs.sort === k ? " ▾" : ""}</th>`;
+      $id("f-tbl").innerHTML = rows.length ? `<div class="tbl"><table><thead><tr>${th("sym", "資產", "")}${th("rank", "總分")}<th class="hide-sm">方向</th><th class="hide-sm">近 12 週</th>${F.factor_groups.map((g) => th(g, g, "num hide-sm")).join("")}</tr></thead><tbody>${rows.map((a) => `<tr>
+        <td><b>${h(a.sym)}</b> <span class="muted">${h(a.tier)}</span></td><td class="num ${sCls(a.composite)}">${fmtS(a.composite)} <span class="muted">#${a.rank}</span></td>
+        <td class="hide-sm">${a.side === "中性" ? "–" : a.side === "多" ? `<span class="pos">多</span>` : `<span class="neg">空</span>`}</td><td class="hide-sm">${sparkSvg(a.hist)}</td>
+        ${F.factor_groups.map((g) => `<td class="num hide-sm ${sCls(a.groups[g])}">${fmtS(a.groups[g])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+        <p class="muted">${rows.length} / ${inCls.length} 個資產。點欄位標題可以排序；手機上只顯示總分，要看各因子請用電腦。</p>` : `<div class="empty">沒有符合的資產</div>`;
+      $id("f-tbl").querySelectorAll("th[data-k]").forEach((t) => t.addEventListener("click", () => { fs.sort = t.dataset.k; draw(); }));
+    };
+    draw();
+    $id("f-q").addEventListener("input", (e) => { fs.q = e.target.value; draw(); });
+    body.querySelectorAll("#f-side [data-s]").forEach((b) => b.addEventListener("click", () => { fs.side = b.dataset.s; body.querySelectorAll("#f-side button").forEach((x) => x.classList.toggle("on", x === b)); draw(); }));
+    body.querySelectorAll("#f-tier [data-t]").forEach((b) => b.addEventListener("click", () => { fs.tier = b.dataset.t; body.querySelectorAll("#f-tier button").forEach((x) => x.classList.toggle("on", x === b)); draw(); }));
   }
 
   // ---------- 策略研究 ----------
