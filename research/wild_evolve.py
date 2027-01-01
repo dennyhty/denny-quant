@@ -120,11 +120,11 @@ def weekly_ic(s, y, ok):
 
 
 def fitness(ic) -> tuple[float, int]:
-    """前後兩半中較差那半的 t，和要不要反號。缺太多週 = 不能用。"""
+    """前後兩半（有 IC 的週對半分）中較差那半的 t，和要不要反號。任一半不到 20 週 = 不能用。"""
+    ic = ic[np.isfinite(ic)]
     h, ts = len(ic) // 2, []
     for v in (ic[:h], ic[h:]):
-        v = v[np.isfinite(v)]
-        if len(v) < 0.6 * h or not v.std() > 0:
+        if len(v) < 20 or not v.std() > 0:
             return -9.0, 1
         ts.append(v.mean() / v.std() * np.sqrt(len(v)))
     sign = 1 if sum(ts) >= 0 else -1

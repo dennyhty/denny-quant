@@ -140,3 +140,11 @@ def test_gate_rejects_noise():
     base = pd.DataFrame({"symbol": "V", "side": 1, "time": t, "exit_t": t, "r_net": rng.normal(size=900)})
     row, _ = wi.summary({"name": "C1", "main": d, "ctl": [d], "nb": [d]}, base)
     assert row["gate"] == "FAIL" and "family_p" in row["failed"]
+
+
+def test_fitness_ignores_leading_weeks_without_enough_coins():
+    """2020 年初幣太少沒有 IC：不能因此讓第一個訓練年度全部公式作廢。"""
+    v = np.random.default_rng(2).normal(0.3, 1, 90)
+    assert we.fitness(np.r_[np.full(40, np.nan), v]) == we.fitness(v) and we.fitness(v)[0] > 0
+    assert we.fitness(-v) == (we.fitness(v)[0], -1)
+    assert we.fitness(v[:30])[0] == -9
