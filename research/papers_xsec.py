@@ -584,7 +584,8 @@ def simulate(p: cx.Panel, reb: np.ndarray, picker, start: str = "2020-01-01", sl
         pnl = q_leg * np.diff(c, axis=0) + q_hedge * np.diff(cb)[:, None]
         fund = -(q_leg * c[:-1] * p.fund[d][:, legs] + q_hedge * (cb[:-1] * p.fund[d, b])[:, None])
         if borrow is not None:
-            fund = fund - (np.abs(q_leg) * c[:-1] * borrow[legs] + np.abs(q_hedge) * cb[:-1][:, None] * borrow[b])
+            share = np.abs(h) / max(np.abs(h).sum(), 1e-12)          # 對沖只付淨部位的成本，再攤回各部位
+            fund = fund - (np.abs(q_leg) * c[:-1] * borrow[legs] + np.abs(q_hedge.sum()) * cb[:-1][:, None] * borrow[b] * share)
         sym = np.broadcast_to(legs, pnl.shape).ravel()
         day = np.repeat(d, len(legs))
         side = np.broadcast_to(np.sign(w[legs]), pnl.shape).ravel()

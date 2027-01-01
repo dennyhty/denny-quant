@@ -2,7 +2,7 @@
 
     python -m research.papers_xsec_data          # 加密幣資料（/tmp/papers/inputs.pkl）
     python -m research.multifactor_holdout data  # 沒用過的幣×月
-    python -m research.factor_factory            # 三個市場：篩因子、8 組組合、關卡、逐標的結果
+    python -m research.factor_factory            # 三個市場：篩因子（加密幣兩批）、11 組組合、關卡、逐標的結果
 
 時間：第 k 週在 reb[k] 那天收盤成交。加密幣分數看到當天收盤；其他市場週一收盤成交、分數只看到上週五收盤。
 """
@@ -26,6 +26,7 @@ from scipy.stats import t as tdist
 import research.candidates_xsec as cx
 import research.multifactor as mf
 import research.papers_xsec as px
+from research import factor_library2 as lib2
 from research.factor_library import Bars, crypto_factors, price_factors
 from research.validation_gate import GateConfig, evaluate, report_md
 
@@ -39,7 +40,7 @@ FDR, MAX_CORR, MIN_WEEKS, NW_LAG, STALE = 0.10, 0.7, 52, 4, 4
 MACRO = {"QQQ": "指數", "IWM": "指數", "EWY": "指數", "EWT": "指數", "EWH": "指數", "FXI": "指數", "EWZ": "指數", "EWJ": "指數",
          "SOXX": "指數", "XLE": "指數", "GDX": "指數", "TLT": "債券", "GLD": "商品", "SLV": "商品", "PPLT": "商品", "HG=F": "商品",
          "USO": "商品", "BNO": "商品", "UNG": "商品", "EURUSD=X": "外匯", "GBPUSD=X": "外匯", "JPY=X": "外匯", "BRL=X": "外匯"}
-FAMILY = {"crypto": 134, "stock": 11, "macro": 20}
+FAMILY = {"crypto": 137, "stock": 11, "macro": 20}
 W3 = {"動能": [("ret_250_skip20", 1), ("ret_120", 1)], "低風險": [("vol_60", -1), ("max_day_20", -1), ("beta_60", -1)],
       "反轉": [("ret_5", -1), ("ret_20", -1)], "量": [("illiquidity_20", 1), ("volume_change_20_120", -1)],
       "趨勢": [("ma_gap_200", 1), ("from_high_250", 1)]}
@@ -58,6 +59,7 @@ class Market:
     start: str                     # 組合開始交易
     sim: dict = field(default_factory=dict)
     category: dict = field(default_factory=dict)
+    batch1: int | None = None      # 前幾個因子是第一批（None = 全部）
 
     @property
     def weeks(self) -> pd.DatetimeIndex:
@@ -189,6 +191,13 @@ def target(p: cx.Panel, reb: np.ndarray, hedge: str) -> np.ndarray:
     return (y - p.beta[reb] * y[:, [b]]) / p.vol[reb]
 
 
+def hour_paths(syms: list[str]) -> dict[str, str]:
+    from research import papers_xsec_data as pd_
+
+    pd_._copy_many([f"binance_sym/{s}_1h.csv.gz" for s in syms])
+    return {s: str(f) for s in syms if (f := pd_.LOCAL / "binance_sym" / f"{s}_1h.csv.gz").exists()}
+
+
 def crypto_market(inp, extras: bool = True) -> tuple[Market, px.Mat]:
     m = px.prepare(inp)
     days, syms = m.p.days, m.p.syms
@@ -200,9 +209,16 @@ def crypto_market(inp, extras: bool = True) -> tuple[Market, px.Mat]:
     x = {k: (cat, d.to_numpy()[m.reb]) for k, (cat, d) in price_factors(bars).items()}
     oi = mf.load_oi(m.p) if extras else np.full(m.p.close.shape, np.nan)
     x |= crypto_factors(m, inp.supply, oi)
+    batch1 = len(x)
+    flow = {k: pd.DataFrame(v, days, syms) for k, v in m.flow.items()}
+    rank = pd.DataFrame(m.rank, days[m.reb], syms).reindex(days)          # 名次只在再平衡日用
+    more = lib2.factors(bars, lib2.load_hours(hour_paths(syms), days, syms), flow, pd.DataFrame(m.p.fund, days, syms).where(c.notna()),
+                        pd.DataFrame(oi, days, syms) if extras else None, rank)
+    assert not set(more) & set(x)
+    x |= {k: (cat, d.to_numpy()[m.reb]) for k, (cat, d) in more.items()}
     elig = m.elig.copy()
     elig[:, syms.index(px.HEDGE)] = False
-    return Market("crypto", m.p, m.reb, elig, x, px.HEDGE, "2023-12-31", "2022-01-01"), m
+    return Market("crypto", m.p, m.reb, elig, x, px.HEDGE, "2023-12-31", "2022-01-01", batch1=batch1), m
 
 
 def panel_from_bars(bars: Bars, hedge: str, start: str, stock_cost: dict) -> tuple[cx.Panel, np.ndarray, np.ndarray, dict]:
@@ -222,7 +238,7 @@ def panel_from_bars(bars: Bars, hedge: str, start: str, stock_cost: dict) -> tup
     p = cx.Panel(days.tz_localize("UTC"), syms, cal(c), cal(c, None), np.full((len(days), len(syms)), np.nan), cal(vol), cal(beta),
                  cal(hist), np.broadcast_to(f, (len(days), len(syms))).copy())
     reb = np.flatnonzero(days.dayofweek == 0)
-    reb = reb[reb >= 3]
+    reb = reb[(reb >= 3) & (reb < len(days) - 1)]                        # 最後一天不開新倉（沒有持有期）
     fri = c.index.searchsorted(days[reb - 3], side="right") - 1          # 上週五（含）以前最後一個交易日
     return p, reb, fri, {"hedge": hedge, "slip_by_sym": np.array([stock_cost[s]["slip"] for s in syms], float), "borrow": b}
 
@@ -283,12 +299,25 @@ def screen(mk: Market, ics: np.ndarray, ranks: np.ndarray) -> pd.DataFrame:
                      "t_d": nw_t(d), "weeks_c": np.isfinite(c).sum(), "ic_c": np.nanmean(c) if np.isfinite(c).any() else np.nan, "t_c": nw_t(c)})
     t = pd.DataFrame(rows)
     t["p_d"] = two_sided(t["t_d"].to_numpy(), t["weeks_d"].to_numpy())
-    t["found"] = bh(t["p_d"].to_numpy(), FDR)
+    n1 = len(t) if mk.batch1 is None else mk.batch1
+    t["batch"] = np.where(np.arange(len(t)) < n1, 1, 2)
+    t["found"] = np.concatenate([bh(t["p_d"].to_numpy()[i], FDR) for i in (slice(0, n1), slice(n1, None))])
     sign = np.sign(t["t_d"])
     pc = tdist.sf(sign * t["t_c"], np.maximum(t["weeks_c"] - 1, 1))
     t["p_c"] = np.where(t["found"] & np.isfinite(t["t_c"]), pc, np.nan)
-    t["confirmed"] = bh(t["p_c"].to_numpy(), FDR)
+    t["pass2"] = np.concatenate([bh(t["p_c"].to_numpy()[i], FDR) for i in (slice(0, n1), slice(n1, None))])
     t["sign"] = sign
+    t["tainted"] = (t["batch"] == 2) & t["factor"].str.startswith(lib2.TAINTED)
+    return t
+
+
+def finish(mk: Market, t: pd.DataFrame, ranks: np.ndarray) -> pd.DataFrame:
+    """第三關（加密幣）：沒用過的幣，方向相同、單尾 p <= 5%。其他市場維持兩關。再把相關 > 0.7 的併成一個。"""
+    t["confirmed"] = t["pass2"]
+    if "t_other" in t and mk.name == "crypto":
+        t["p_other"] = tdist.sf(t["sign"] * t["t_other"], np.maximum(t["weeks_other"] - 1, 1))
+        t["confirmed"] &= t["p_other"] <= 0.05
+    disc = (mk.weeks + pd.Timedelta(days=7)) <= pd.Timestamp(mk.disc_end, tz="UTC")
     keep = dedupe(np.flatnonzero(t["confirmed"]), t["t_d"].to_numpy(), factor_corr(ranks[:, disc]))
     t["distinct"] = np.isin(np.arange(len(t)), keep)
     return t
@@ -309,14 +338,22 @@ def _sim(job):
 
 CONFIGS = {"W1": ("w1", 0.2, [("w1_5", 0.2), ("w1_20", 0.2), ("w1", 0.3)]),
            "W2": ("w2", 0.2, [("w2_3y", 0.2), ("w2", 0.3)]),
-           "W3": ("w3", 0.2, [("w3", 0.3), ("w3_alt", 0.2)])}
+           "W3": ("w3", 0.2, [("w3", 0.3), ("w3_alt", 0.2)]),
+           "W4": ("w4", 0.2, [("w4_5", 0.2), ("w4_20", 0.2), ("w4", 0.3)]),
+           "W5": ("w5", 0.2, [("w5_3y", 0.2), ("w5", 0.3)]),
+           "T1": ("taker30", 0.2, [("taker14", 0.2), ("taker60", 0.2), ("taker30", 0.3)])}
 
 
 def scores_for(mk: Market, ranks: np.ndarray, ics: np.ndarray) -> tuple[dict, dict]:
     s, logs = {}, {}
-    for key, kw in {"w1": {"kind": "select"}, "w1_5": {"kind": "select", "q": 0.05}, "w1_20": {"kind": "select", "q": 0.2},
-                    "w2": {"kind": "all"}, "w2_3y": {"kind": "all", "window": 156}}.items():
-        s[key], logs[key] = walk_forward(mk, ranks, ics, **kw)
+    n1 = mk.batch1 or len(ranks)
+    for sel, every, n in (("w1", "w2", n1), *([("w4", "w5", len(ranks))] if mk.batch1 else [])):
+        for key, kw in {sel: {"kind": "select"}, f"{sel}_5": {"kind": "select", "q": 0.05}, f"{sel}_20": {"kind": "select", "q": 0.2},
+                        every: {"kind": "all"}, f"{every}_3y": {"kind": "all", "window": 156}}.items():
+            s[key], logs[key] = walk_forward(mk, ranks[:n], ics[:n], **kw)
+    if mk.batch1:
+        for n in (14, 30, 60):
+            s[f"taker{n}"] = ranks[list(mk.x).index(f"taker_share_{n}")].astype(float)
     if mk.name != "crypto":
         s["w3"], s["w3_alt"] = prior_score(mk, W3), prior_score(mk, W3_ALT)
     return s, logs
@@ -387,7 +424,10 @@ def other_samples(tables: dict) -> None:
         s = path.name[:-len("_1d.csv.gz")]
         if s in known:
             continue
-        d = pd.read_csv(path)
+        try:
+            d = pd.read_csv(path)
+        except pd.errors.EmptyDataError:            # 快取裡抓不到資料的代號是空檔
+            continue
         d.index = pd.to_datetime(d["time"], utc=True).dt.tz_convert("America/New_York").dt.tz_localize(None).dt.normalize()
         d = d[~d.index.duplicated(keep="last") & (d.index <= END)]
         d = d[(d[["open", "high", "low", "close"]] > 0).all(axis=1)]
@@ -395,7 +435,8 @@ def other_samples(tables: dict) -> None:
             frames[s] = d.assign(dollar=d["close"] * d["volume"])[["open", "high", "low", "close", "dollar"]]
     for name, mk in (("crypto", crypto), ("stock", tradfi_market("stock", frames, 2e7))):
         y, ranks, ics = prep(mk)
-        o = pd.DataFrame({"factor": list(mk.x), "ic_other": np.nanmean(ics, axis=1), "t_other": [nw_t(v) for v in ics]})
+        o = pd.DataFrame({"factor": list(mk.x), "ic_other": np.nanmean(ics, axis=1), "t_other": [nw_t(v) for v in ics],
+                          "weeks_other": np.isfinite(ics).sum(axis=1)})
         print(name, "其他樣本：每週檔數中位", int(np.median(mk.elig.sum(axis=1))))
         tables[name] = tables[name].merge(o, on="factor", how="left")
 
@@ -436,6 +477,8 @@ def main() -> None:
     with ProcessPoolExecutor(4, mp_context=get_context("fork")) as ex:
         res = {j: (r, d) for j, r, d in ex.map(_sim, jobs, chunksize=4)}
     other_samples(tables)
+    for name, mk in mks.items():
+        finish(mk, tables[name], np.array([rank_rows(v, mk.elig) for _, v in mk.x.values()], dtype=np.float32))
     for (name, key, *_), (r, _d) in res.items():
         if key.startswith("f:"):
             t = tables[name]
@@ -460,14 +503,15 @@ def main() -> None:
     table.to_csv(REPORTS / "factor_factory_20270102.csv", index=False, float_format="%.5g")
     fac = pd.concat([t.assign(market=n) for n, t in tables.items()])
     fac.to_csv(REPORTS / "factor_factory_factors_20270102.csv", index=False, float_format="%.5g")
-    picks = {n: {y: {list(mks[n].x)[i]: round(float(w[i]), 2) for i in np.flatnonzero(w)} for y, w in lg["w1"].items()} for n, lg in logs.items()}
+    picks = {n: {y: {list(mks[n].x)[i]: round(float(w[i]), 2) for i in np.flatnonzero(w)} for y, w in lg[k].items()} for n, lg in logs.items()
+             for k in ("w4" if "w4" in lg else "w1",)}
     (OUT / "w1_picks.json").write_text(json.dumps(picks, ensure_ascii=False, indent=1), encoding="utf-8")
     with (OUT / "raw.pkl").open("wb") as f:
         pickle.dump({"strategies": strategies, "assets": list(assets.values()), "factors": fac}, f)
     pd.set_option("display.width", 250, "display.max_columns", 99, "display.max_rows", 200)
     print(table.T.to_string())
     for n, t in tables.items():
-        print(n, "探索期過", int(t["found"].sum()), "確認", int(t["confirmed"].sum()), "不重複", int(t["distinct"].sum()))
+        print(n, t.groupby("batch")[["found", "pass2", "confirmed", "distinct"]].sum().astype(int).to_dict("index"))
         print(t[t["found"]].sort_values("p_d").drop(columns=["weeks_d", "weeks_c"]).to_string(index=False, float_format=lambda v: f"{v:.3g}"))
 
 
