@@ -524,18 +524,27 @@ def simulate(p: cx.Panel, reb: np.ndarray, picker, start: str = "2020-01-01", sl
         a = reb[k]
         px = p.close_ff[a]
         old = np.nan_to_num(qty * px)
-        longs, shorts = picker(k, a)
-        if len(longs) or len(shorts):
-            new = cx.target_notional(longs, shorts, p.vol[a], p.beta[a], b, n)
-            sel = np.concatenate([longs, shorts]).astype(int)
-            legs = np.sort(sel[sel != b])
-        else:
-            new, legs = np.zeros(n), np.array([], int)
+        pick = picker(k, a)
         beta = np.nan_to_num(p.beta[a], nan=1.0)
         w = np.zeros(n)
-        if len(legs):
-            w[longs] = RISK / (p.vol[a][longs] * math.sqrt(7))
-            w[shorts] = -RISK / (p.vol[a][shorts] * math.sqrt(7))
+        if isinstance(pick, np.ndarray):                            # 直接給每個幣的名目（不含 BTC），對沖照樣由這裡算
+            if pick[b] != 0:
+                raise ValueError("權重不可以包含 BTC（BTC 只當對沖）")
+            w = pick.copy()
+            legs = np.flatnonzero(w)
+            new = w.copy()
+            new[b] = -float((w * beta).sum()) / (beta[b] if beta[b] else 1.0)
+        else:
+            longs, shorts = pick
+            if len(longs) or len(shorts):
+                new = cx.target_notional(longs, shorts, p.vol[a], p.beta[a], b, n)
+                sel = np.concatenate([longs, shorts]).astype(int)
+                legs = np.sort(sel[sel != b])
+            else:
+                new, legs = np.zeros(n), np.array([], int)
+            if len(legs):
+                w[longs] = RISK / (p.vol[a][longs] * math.sqrt(7))
+                w[shorts] = -RISK / (p.vol[a][shorts] * math.sqrt(7))
         h = -w[legs] * beta[legs] / (beta[b] if beta[b] else 1.0)
         end = reb[ks[i + 1]] if i + 1 < len(ks) else T - 1
         holding = a + 1 <= end
