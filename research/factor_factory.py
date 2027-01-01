@@ -215,7 +215,7 @@ def crypto_market(inp, extras: bool = True) -> tuple[Market, px.Mat]:
     more = lib2.factors(bars, lib2.load_hours(hour_paths(syms), days, syms), flow, pd.DataFrame(m.p.fund, days, syms).where(c.notna()),
                         pd.DataFrame(oi, days, syms) if extras else None, rank)
     assert not set(more) & set(x)
-    x |= {k: (cat, d.to_numpy()[m.reb]) for k, (cat, d) in more.items()}
+    x |= {k: (cat, d.to_numpy(float)[m.reb]) for k, (cat, d) in more.items()}
     elig = m.elig.copy()
     elig[:, syms.index(px.HEDGE)] = False
     return Market("crypto", m.p, m.reb, elig, x, px.HEDGE, "2023-12-31", "2022-01-01", batch1=batch1), m
@@ -441,7 +441,7 @@ def other_samples(tables: dict) -> None:
         tables[name] = tables[name].merge(o, on="factor", how="left")
 
 
-def by_asset(mk: Market, rows: pd.DataFrame) -> dict:
+def by_asset(rows: pd.DataFrame) -> dict:
     out = {}
     for s, d in rows.groupby("symbol"):
         yr = d.groupby(d["time"].dt.year)["r_net"].sum()
@@ -472,13 +472,13 @@ def main() -> None:
             if np.isfinite(sg) and sg != 0:
                 _G["s"][(name, f"f:{f}")] = sg * ranks[i].astype(float)
                 jobs.append((name, f"f:{f}", 0.2, "main", 0, conf_start))
+    other_samples(tables)
+    for name, mk in mks.items():
+        finish(mk, tables[name], np.array([rank_rows(v, mk.elig) for _, v in mk.x.values()], dtype=np.float32))
     jobs = list(dict.fromkeys(jobs))
     print("模擬", len(jobs), flush=True)
     with ProcessPoolExecutor(4, mp_context=get_context("fork")) as ex:
         res = {j: (r, d) for j, r, d in ex.map(_sim, jobs, chunksize=4)}
-    other_samples(tables)
-    for name, mk in mks.items():
-        finish(mk, tables[name], np.array([rank_rows(v, mk.elig) for _, v in mk.x.values()], dtype=np.float32))
     for (name, key, *_), (r, _d) in res.items():
         if key.startswith("f:"):
             t = tables[name]
@@ -496,7 +496,7 @@ def main() -> None:
                                "ann_pct": d.get("ann_return_pct"), "sharpe": d.get("sharpe"), "max_dd_pct": d.get("max_dd_pct"),
                                "positions": d["rows"], "passed": d["verdict"] == "過", "fail_reasons": [z for z in d["failed"].split(",") if z],
                                "curve": {"dates": [f"{i:%Y-%m-%d}" for i in wk.index], "cum_r": wk.cumsum().round(2).tolist()}})
-            for s, v in by_asset(mk, rows).items() if len(rows) else ():
+            for s, v in by_asset(rows).items() if len(rows) else ():
                 assets.setdefault((name, s), {"symbol": s, "name": s, "market": name, "category": mk.category.get(s, "加密幣"), "strategies": {}})[
                     "strategies"][f"{name}_{cfg}"] = v
     table = pd.DataFrame(summ)
@@ -515,5 +515,100 @@ def main() -> None:
         print(t[t["found"]].sort_values("p_d").drop(columns=["weeks_d", "weeks_c"]).to_string(index=False, float_format=lambda v: f"{v:.3g}"))
 
 
+NAMES = {"W1": "每年挑有效因子", "W2": "全部因子一起用", "W3": "教科書五類因子", "W4": "每年挑有效因子（兩批）", "W5": "全部因子一起用（兩批）",
+         "T1": "主動買單占比（單一因子）", "F1": "六類等權", "F2": "六類依近期表現調權重", "F3": "六類全部持有", "F4": "六類最佳化組合"}
+ZH = {"HG=F": "銅", "EURUSD=X": "歐元／美元", "GBPUSD=X": "英鎊／美元", "JPY=X": "美元／日圓", "BRL=X": "美元／巴西幣", "GLD": "黃金", "SLV": "白銀",
+      "PPLT": "白金", "USO": "西德州原油", "BNO": "布蘭特原油", "UNG": "天然氣", "TLT": "美國長債", "QQQ": "那斯達克 100", "IWM": "羅素 2000",
+      "EWY": "南韓", "EWT": "台灣", "EWH": "香港", "FXI": "中國大型股", "EWZ": "巴西", "EWJ": "日本", "SOXX": "半導體", "XLE": "能源股", "GDX": "金礦股"}
+FAIL = {"family_p": "可能只是運氣", "halves": "前後兩半不都賺", "beats_control": "沒贏過隨機", "double_slippage": "成本加倍就虧", "plateau": "換個參數就不行",
+        "robust_drop_coins": "靠少數標的", "robust_drop_year": "靠某一年", "robust_drop_days": "靠少數幾天", "baseline_corr": "和維加斯太像"}
+
+
+def clean_json(x):
+    if isinstance(x, dict):
+        return {k: clean_json(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [clean_json(v) for v in x]
+    if isinstance(x, (float, np.floating)):
+        return round(float(x), 4) if np.isfinite(x) else None
+    return x.item() if isinstance(x, np.generic) else x
+
+
+def export() -> None:
+    """給網站研究頁的結果檔。加上 PR #165 的 F1~F4（逐筆在 output/multifactor，要先跑過 research.multifactor）。"""
+    with (OUT / "raw.pkl").open("rb") as f:
+        raw = pickle.load(f)
+    strategies, assets = raw["strategies"], {(a["market"], a["symbol"]): a for a in raw["assets"]}
+    old = pd.read_csv(REPORTS / "multifactor_20270101.csv").set_index("config")
+    for cfg, o in old.iterrows():
+        rows = pd.read_csv(mf.OUT / f"{cfg}_trades.csv.gz", parse_dates=["time", "exit_t"])
+        assert len(rows) == o["rows"] and abs(rows["r_net"].mean() - o["net_r"]) < 1e-5
+        wk = rows.groupby("exit_t")["r_net"].sum().resample("W").sum()
+        strategies.append({"id": f"crypto_{cfg}", "market": "crypto", "name": cfg, "period": o["period"], "net_r": o["net_r"], "ann_pct": o["ann_return_pct"],
+                           "sharpe": o["sharpe"], "max_dd_pct": o["max_dd_pct"], "positions": int(o["rows"]), "passed": o["verdict"] == "過",
+                           "fail_reasons": str(o["failed"]).split(","),
+                           "curve": {"dates": [f"{i:%Y-%m-%d}" for i in wk.index], "cum_r": wk.cumsum().round(2).tolist()}})
+        for s, v in by_asset(rows).items():
+            assets.setdefault(("crypto", s), {"symbol": s, "name": s, "market": "crypto", "category": "加密幣", "strategies": {}})["strategies"][f"crypto_{cfg}"] = v
+    for s in strategies:
+        s["name"], s["fail_reasons"] = NAMES[s["name"]], [FAIL.get(z, z) for z in s["fail_reasons"]]
+    for a in assets.values():
+        a["name"] = ZH.get(a["symbol"], a["symbol"])
+    fac = raw["factors"]
+    factors = [{"id": r["factor"], "name": r["factor"], "category": r["category"], "market": r["market"], "ic_discovery": r["ic_d"], "ic_confirm": r["ic_c"],
+                "ic_other": r.get("ic_other"), "confirmed": bool(r["confirmed"]), "net_r": r["net_r_c"]} for r in fac.to_dict("records")]
+    out = clean_json({"asof": "2026-11-30", "risk_pct": 0.25, "strategies": strategies, "assets": sorted(assets.values(), key=lambda a: (a["market"], a["symbol"])),
+                      "factors": factors})
+    path = REPORTS / "factor_results_20270102.json"
+    path.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+    print(path, path.stat().st_size, len(strategies), len(assets), len(factors))
+
+
+def t1_holdout() -> None:
+    """T1 原封不動換沒用過的幣×月；再描述它和其他因子像不像。"""
+    from research.multifactor_holdout import INPUTS, weekly_p
+    from research.papers_xsec_data import load_inputs
+
+    main_inp = load_inputs()
+    with Path(INPUTS).open("rb") as f:
+        inp = pickle.load(f)
+    assert not (inp.pool & main_inp.pool)
+    mk = crypto_market(inp, extras=False)[0]
+    s = rank_rows(mk.x["taker_share_30"][1], mk.elig)
+
+    def run(score, stale=0):
+        return px.simulate(mk.p, mk.reb, px.ls_picker(score, mk.elig, 0.2, None, stale))
+    rows, day = run(s)
+    ctrl = [px._mean(run(mf.shuffled(s, mk.elig, np.random.default_rng(SEED + d)))[0]) for d in range(5)] + [px._mean(run(s, STALE)[0])]
+    t, p, n = weekly_p(rows)
+    net = px._mean(rows)
+    out = {"config": "T1_holdout", "weeks": n, "rows": len(rows), "coins": rows["symbol"].nunique(), "gross_r": rows["r"].mean(),
+           "funding_r": rows["funding_r"].mean(), "cost_r": (rows["fee_r"] + rows["slip_r"]).mean(), "net_r": net,
+           "long_r": px._mean(rows[rows["side"] > 0]), "short_r": px._mean(rows[rows["side"] < 0]),
+           **{f"r_{y}": v for y, v in rows.groupby(rows["time"].dt.year)["r_net"].mean().items()},
+           "ctrl": "、".join(f"{x:+.4f}" for x in ctrl), "weekly_t": t, "weekly_p": p, **px.portfolio_stats(day["net"]),
+           "verdict": "支持" if net > 0 and net > max(ctrl) and p <= 0.05 else "不支持"}
+    pd.DataFrame([out]).to_csv(REPORTS / "factor_factory_t1_holdout_20270102.csv", index=False, float_format="%.5g")
+    print(pd.Series(out).to_string())
+    mk = crypto_market(main_inp)[0]
+    y, ranks, _ = prep(mk)
+    names = list(mk.x)
+    i = names.index("taker_share_30")
+    c = pd.Series(factor_corr(ranks)[i], names).drop("taker_share_30")
+    print("最像的因子\n", c[c.abs().sort_values(ascending=False).index[:14]].round(2).to_string())
+    print(c[["size_rank", "vol_60", "age", "funding_30", "ret_60", "dollar_volume_20", "beta_60"]].round(2).to_string())
+    for ctl in (["size_rank"], ["size_rank", "vol_60", "age"]):
+        res = np.full(ranks[i].shape, np.nan)
+        for k in range(len(res)):
+            z = np.array([ranks[names.index(g)][k] for g in ctl] + [ranks[i][k]]).T
+            ok = np.isfinite(z).all(axis=1)
+            if ok.sum() >= cx.MIN_ELIG:
+                a = np.column_stack([np.ones(ok.sum()), z[ok, :-1]])
+                res[k, ok] = z[ok, -1] - a @ np.linalg.lstsq(a, z[ok, -1], rcond=None)[0]
+        ic = ic_series(res, y, mk.elig)
+        conf = mk.weeks > pd.Timestamp(mk.disc_end, tz="UTC")
+        print("扣掉", ctl, "後 IC", round(np.nanmean(ic), 4), "t", round(nw_t(ic), 2), "確認期 t", round(nw_t(ic[conf]), 2))
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit({"t1": t1_holdout, "export": export}.get(sys.argv[1] if len(sys.argv) > 1 else "", main)())

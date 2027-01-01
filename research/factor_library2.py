@@ -46,7 +46,7 @@ def load_hours(paths: dict[str, str], days: pd.DatetimeIndex, syms: list[str]) -
     with ProcessPoolExecutor(4) as ex:
         got = dict(zip(paths, ex.map(_one, paths.values(), chunksize=8)))
     cols = next(iter(got.values())).columns
-    return {k: pd.DataFrame({s: got[s][k] for s in syms if s in got}, columns=syms).reindex(days) for k in cols}
+    return {k: pd.DataFrame({s: got[s][k] for s in syms if s in got}, columns=syms).reindex(days).astype(float) for k in cols}
 
 
 def factors(b: Bars, hours: dict[str, pd.DataFrame], flow: dict[str, pd.DataFrame], fund: pd.DataFrame,
