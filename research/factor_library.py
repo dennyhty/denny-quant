@@ -22,15 +22,28 @@ class Bars:
     c: pd.DataFrame
     v: pd.DataFrame
     bench: pd.Series
+    member: pd.DataFrame | None = None      # 當天在池子裡的標的；橫向名次只在裡面排（不能用以後才進池的幣）
 
 
 def roll(x, n: int, minp: float = 0.8):
     return x.rolling(n, min_periods=max(2, int(np.ceil(minp * n))))
 
 
-def cs(x: pd.DataFrame) -> pd.DataFrame:
-    """當天橫向名次（0~1）。"""
-    return x.rank(axis=1, pct=True)
+def cs_in(b: Bars):
+    """當天橫向名次（0~1）：拿當天池內標的當尺，池外的幣也給相對位置（之後進池才有歷史可算）。"""
+    def cs(x: pd.DataFrame) -> pd.DataFrame:
+        if b.member is None:
+            return x.rank(axis=1, pct=True)
+        a, ok = x.to_numpy(float), b.member.reindex_like(x).to_numpy(bool)
+        out = np.full(a.shape, np.nan)
+        for i in range(len(a)):
+            ref = np.sort(a[i][ok[i] & np.isfinite(a[i])])
+            if len(ref):
+                use = np.isfinite(a[i])
+                lo, hi = np.searchsorted(ref, a[i][use], "left"), np.searchsorted(ref, a[i][use], "right")
+                out[i, use] = (lo + hi) / 2 / len(ref)
+        return pd.DataFrame(out, x.index, x.columns)
+    return cs
 
 
 def corr(x: pd.DataFrame, y: pd.DataFrame, n: int) -> pd.DataFrame:
@@ -57,6 +70,7 @@ def since_extreme(x: pd.DataFrame, n: int, high: bool) -> pd.DataFrame:
 
 def price_factors(b: Bars) -> dict[str, tuple[str, pd.DataFrame]]:
     """名稱 -> (類別, 日 x 標的)。"""
+    cs = cs_in(b)
     o, h, l, c, v = b.o, b.h, b.l, b.c, b.v.where(b.v > 0)  # noqa: E741
     pc = c.shift(1)
     r = c / pc - 1
@@ -166,7 +180,7 @@ def price_factors(b: Bars) -> dict[str, tuple[str, pd.DataFrame]]:
     add("K線", "intraday_20", roll(c / o - 1, 20).sum())
     add("K線", "intraday_60", roll(c / o - 1, 60).sum())
     add("K線", "overnight_minus_intraday_60", roll(gap, 60, 0.6).sum() - roll(c / o - 1, 60).sum())
-    # 公開的 WorldQuant 101 條裡，用日線算得出來的（vwap 用 (高+低+收)/3 代替）
+    # 公開的 WorldQuant 101 條裡，用日線算得出來的（vwap 用 (高+低+收)/3 代替；第 15 條相關用 5 天，原版 3 天常算不出來）
     vw = (h + l + c) / 3
     add("WQ101", "wq_2", -corr(cs(lv.diff(2)), cs((c - o) / o), 6))
     add("WQ101", "wq_3", -corr(cs(o), cs(v), 10))

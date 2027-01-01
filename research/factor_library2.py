@@ -1,7 +1,7 @@
 """第二批因子（只做加密幣）：小時 K 線、主動買賣、成交筆數、結算費率、未平倉。
 
 規格：docs/prereg/prereg_factor_factory_20270102.md「補充登記」。輸出 日 x 幣，只用當天（含）以前的資料。
-TAINTED：看到第一批確認期結果後才加的同類變體，確認期不算證據。NO_OTHER：沒用過的幣沒有這種資料，第三關無法驗。
+TAINTED：看到第一批確認期結果後才加的同類變體，確認期不算證據。
 """
 
 from __future__ import annotations
@@ -11,10 +11,9 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import pandas as pd
 
-from research.factor_library import Bars, corr, cs, roll
+from research.factor_library import Bars, corr, cs_in, roll
 
 TAINTED = ("taker_share_", "taker_minus_", "taker_z", "taker_up_days", "taker_down_days", "absorb_")
-NO_OTHER = ("oi_", "price_oi_")
 MIN_HOURS = 20
 
 
@@ -51,6 +50,7 @@ def load_hours(paths: dict[str, str], days: pd.DatetimeIndex, syms: list[str]) -
 
 def factors(b: Bars, hours: dict[str, pd.DataFrame], flow: dict[str, pd.DataFrame], fund: pd.DataFrame,
             oi: pd.DataFrame | None, size_rank: pd.DataFrame) -> dict[str, tuple[str, pd.DataFrame]]:
+    cs = cs_in(b)
     c = b.c
     r = c / c.shift(1) - 1
     lr = np.log(c / c.shift(1))

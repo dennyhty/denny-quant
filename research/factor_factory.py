@@ -205,7 +205,8 @@ def crypto_market(inp, extras: bool = True) -> tuple[Market, px.Mat]:
     def mat(col):
         return pd.DataFrame({s: inp.data[s].set_index("time")[col] for s in syms}, columns=syms).reindex(days)
     c = mat("close")
-    bars = Bars(mat("open"), mat("high"), mat("low"), c, mat("qv"), c[px.HEDGE].pct_change(fill_method=None))
+    bars = Bars(mat("open"), mat("high"), mat("low"), c, mat("qv"), c[px.HEDGE].pct_change(fill_method=None),
+                pd.DataFrame(m.pool_day, days, syms))
     x = {k: (cat, d.to_numpy()[m.reb]) for k, (cat, d) in price_factors(bars).items()}
     oi = mf.load_oi(m.p) if extras else np.full(m.p.close.shape, np.nan)
     x |= crypto_factors(m, inp.supply, oi)
@@ -237,9 +238,14 @@ def panel_from_bars(bars: Bars, hedge: str, start: str, stock_cost: dict) -> tup
     b = np.array([(stock_cost[s]["long"] + stock_cost[s]["short"]) / 2 for s in syms]) / 1e4
     p = cx.Panel(days.tz_localize("UTC"), syms, cal(c), cal(c, None), np.full((len(days), len(syms)), np.nan), cal(vol), cal(beta),
                  cal(hist), np.broadcast_to(f, (len(days), len(syms))).copy())
-    reb = np.flatnonzero(days.dayofweek == 0)
-    reb = reb[(reb >= 3) & (reb < len(days) - 1)]                        # 最後一天不開新倉（沒有持有期）
-    fri = c.index.searchsorted(days[reb - 3], side="right") - 1          # 上週五（含）以前最後一個交易日
+    mon = np.flatnonzero(days.dayofweek == 0)
+    mon = mon[mon >= 3]
+    nxt = c.index.searchsorted(days[mon])                                # 週一休市就等下一個交易日收盤成交
+    mon, nxt = mon[nxt < len(c.index)], nxt[nxt < len(c.index)]
+    reb = days.searchsorted(c.index[nxt])
+    ok = (reb < len(days) - 1) & np.r_[True, np.diff(reb) > 0]           # 最後一天不開新倉（沒有持有期）
+    mon, reb = mon[ok], reb[ok]
+    fri = c.index.searchsorted(days[mon - 3], side="right") - 1          # 上週五（含）以前最後一個交易日
     return p, reb, fri, {"hedge": hedge, "slip_by_sym": np.array([stock_cost[s]["slip"] for s in syms], float), "borrow": b}
 
 
@@ -275,7 +281,9 @@ def tradfi_market(kind: str, frames: dict | None = None, min_adv: float = 0.0) -
     if frames is None:
         frames = tradfi_frames([s for s in ["SPY", *(STOCKS if kind == "stock" else MACRO)] if _path(s).exists()])
     bars = yahoo_bars(frames, "SPY", first)
-    cost = {s: {"long": ts.funding_bps(s, 1), "short": ts.funding_bps(s, -1), "slip": ts.SLIP.get(s, 5)} for s in bars.c}
+    key = {"GLD": "GC=F", "SLV": "SI=F", "PPLT": "PL=F"}                 # 成本表用期貨代號
+    cost = {s: {"long": ts.funding_bps(k, 1), "short": ts.funding_bps(k, -1), "slip": ts.SLIP.get(k, 5)}
+            for s in bars.c for k in [key.get(s, s)]}
     p, reb, fri, sim = panel_from_bars(bars, "SPY", "2015-01-01" if kind == "stock" else "2008-01-01", cost)
     x = {k: (cat, d.to_numpy()[fri]) for k, (cat, d) in price_factors(bars).items()}
     elig = np.isfinite(p.close[reb]) & (p.vol[reb] > 0) & np.isfinite(p.beta[reb]) & (p.hist[reb] >= cx.MIN_HIST)
@@ -316,6 +324,7 @@ def finish(mk: Market, t: pd.DataFrame, ranks: np.ndarray) -> pd.DataFrame:
     t["confirmed"] = t["pass2"]
     if "t_other" in t and mk.name == "crypto":
         t["p_other"] = tdist.sf(t["sign"] * t["t_other"], np.maximum(t["weeks_other"] - 1, 1))
+        t["no_other"] = t["weeks_other"] < MIN_WEEKS                       # 第三關無法驗，不算確認
         t["confirmed"] &= t["p_other"] <= 0.05
     disc = (mk.weeks + pd.Timedelta(days=7)) <= pd.Timestamp(mk.disc_end, tz="UTC")
     keep = dedupe(np.flatnonzero(t["confirmed"]), t["t_d"].to_numpy(), factor_corr(ranks[:, disc]))
@@ -556,7 +565,8 @@ def export() -> None:
         a["name"] = ZH.get(a["symbol"], a["symbol"])
     fac = raw["factors"]
     factors = [{"id": r["factor"], "name": r["factor"], "category": r["category"], "market": r["market"], "ic_discovery": r["ic_d"], "ic_confirm": r["ic_c"],
-                "ic_other": r.get("ic_other"), "confirmed": bool(r["confirmed"]), "net_r": r["net_r_c"]} for r in fac.to_dict("records")]
+                "ic_other": r.get("ic_other"), "confirmed": bool(r["distinct"]),
+                "same_as_confirmed": bool(r["confirmed"] and not r["distinct"]), "net_r": r["net_r_c"]} for r in fac.to_dict("records")]
     out = clean_json({"asof": "2026-11-30", "risk_pct": 0.25, "strategies": strategies, "assets": sorted(assets.values(), key=lambda a: (a["market"], a["symbol"])),
                       "factors": factors})
     path = REPORTS / "factor_results_20270102.json"
@@ -588,6 +598,11 @@ def t1_holdout() -> None:
            **{f"r_{y}": v for y, v in rows.groupby(rows["time"].dt.year)["r_net"].mean().items()},
            "ctrl": "、".join(f"{x:+.4f}" for x in ctrl), "weekly_t": t, "weekly_p": p, **px.portfolio_stats(day["net"]),
            "verdict": "支持" if net > 0 and net > max(ctrl) and p <= 0.05 else "不支持"}
+    for a in ("2022", "2024"):                                            # 只描述
+        z = rows[rows["time"] >= a]
+        out |= {f"net_r_from_{a}": px._mean(z), f"weekly_p_from_{a}": weekly_p(z)[1]}
+    w = rows.groupby("week")["r_net"].sum().to_numpy()
+    out["weekly_t_newey_west"] = nw_t(w)
     pd.DataFrame([out]).to_csv(REPORTS / "factor_factory_t1_holdout_20270102.csv", index=False, float_format="%.5g")
     print(pd.Series(out).to_string())
     mk = crypto_market(main_inp)[0]
@@ -597,6 +612,7 @@ def t1_holdout() -> None:
     c = pd.Series(factor_corr(ranks)[i], names).drop("taker_share_30")
     print("最像的因子\n", c[c.abs().sort_values(ascending=False).index[:14]].round(2).to_string())
     print(c[["size_rank", "vol_60", "age", "funding_30", "ret_60", "dollar_volume_20", "beta_60"]].round(2).to_string())
+    desc = [{"item": f"corr_{k}", "value": v} for k, v in c.items()]
     for ctl in (["size_rank"], ["size_rank", "vol_60", "age"]):
         res = np.full(ranks[i].shape, np.nan)
         for k in range(len(res)):
@@ -608,6 +624,8 @@ def t1_holdout() -> None:
         ic = ic_series(res, y, mk.elig)
         conf = mk.weeks > pd.Timestamp(mk.disc_end, tz="UTC")
         print("扣掉", ctl, "後 IC", round(np.nanmean(ic), 4), "t", round(nw_t(ic), 2), "確認期 t", round(nw_t(ic[conf]), 2))
+        desc += [{"item": f"ic_after_{'+'.join(ctl)}", "value": np.nanmean(ic)}, {"item": f"t_after_{'+'.join(ctl)}", "value": nw_t(ic)}]
+    pd.DataFrame(desc).to_csv(REPORTS / "factor_factory_t1_similarity_20270102.csv", index=False, float_format="%.4g")
 
 
 if __name__ == "__main__":

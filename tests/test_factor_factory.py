@@ -214,3 +214,87 @@ def test_hours_to_day_by_hand():
     assert d.iloc[0].isna().all()                        # 第一天只剩 5 根，不用
     assert d["asia"].iloc[1] == pytest.approx(np.log(1.1))
     assert d["us"].iloc[1] == 0 and d["rv"].iloc[1] == pytest.approx(np.log(1.1) ** 2)
+
+
+def test_cross_rank_ignores_coins_not_in_the_pool_yet():
+    """以後才進池的幣，不能影響現在池內的名次。"""
+    b = bars_of(frames())
+    b.member = pd.DataFrame(True, b.c.index, b.c.columns)
+    b.member[["S18", "S19"]] = False
+    a = price_factors(b)
+    for d in (b.o, b.h, b.l, b.c, b.v):
+        d[["S18", "S19"]] = d[["S18", "S19"]].to_numpy()[::-1] * 7
+    z = price_factors(b)
+    inside = [s for s in b.c if s not in ("S18", "S19")]
+    for k in (k for k in a if k.startswith("wq_")):
+        np.testing.assert_allclose(a[k][1][inside], z[k][1][inside], err_msg=k)
+
+
+def test_monday_holiday_trades_next_open_day():
+    fr = {s: d.drop(pd.Timestamp("2016-07-04")) for s, d in frames().items()}
+    mk = market(fr)
+    wk = mk.weeks.tz_localize(None)
+    k = int(np.flatnonzero(wk == pd.Timestamp("2016-07-05"))[0])
+    assert pd.Timestamp("2016-07-04") not in wk
+    j = mk.p.syms.index("S03")
+    c = fr["S03"]["close"].loc[:"2016-07-01"]
+    assert mk.x["ret_5"][1][k, j] == pytest.approx(c.iloc[-1] / c.iloc[-6] - 1)
+
+
+def test_hedge_pays_holding_cost_when_not_netted():
+    """單邊部位、beta 1：對沖和部位各付一份持有成本。"""
+    mk = market(frames())
+    mk.p.beta, mk.p.fund = np.ones_like(mk.p.beta), np.zeros_like(mk.p.fund)
+    w = np.zeros(len(mk.p.syms))
+    j, b = mk.p.syms.index("S01"), mk.p.syms.index("SPY")
+    w[j] = 0.01
+    rows, _ = px.simulate(mk.p, mk.reb[200:202], lambda k, a: w, start="2014-01-01", **mk.sim)
+    a = mk.reb[200]
+    c = mk.p.close_ff[a:a + 7][:, [j, b]] / mk.p.close_ff[a, [j, b]]
+    want = -0.01 * (c * mk.sim["borrow"][[j, b]]).sum()
+    assert rows["funding_r"].iloc[0] * mf.RISK == pytest.approx(want)
+
+
+def planted_ics(mk, disc, conf):
+    """一個因子的 IC：探索期平均 disc、確認期平均 conf，其餘因子純雜訊。"""
+    rng = np.random.default_rng(3)
+    ics = rng.normal(0, 0.1, (len(mk.x), len(mk.reb)))
+    late = mk.weeks > pd.Timestamp(mk.disc_end, tz="UTC")
+    ics[0] = np.where(late, conf, disc) + rng.normal(0, 0.1, len(mk.reb))
+    return ics
+
+
+@pytest.mark.parametrize("disc, conf, ok", [(0.1, 0.1, True), (-0.1, -0.1, True), (0.1, -0.1, False), (0.1, 0.0, False)])
+def test_confirmation_needs_same_sign_and_only_uses_later_weeks(disc, conf, ok):
+    mk = market(frames())
+    ranks = np.random.default_rng(0).random((len(mk.x), *mk.elig.shape)).astype(np.float32)
+    t = ff.screen(mk, planted_ics(mk, disc, conf), ranks)
+    assert t["found"][0] and t["pass2"][0] == ok
+    late = mk.weeks > pd.Timestamp(mk.disc_end, tz="UTC")
+    assert t["weeks_c"][0] == late.sum() and t["weeks_d"][0] < (~late).sum()
+
+
+@pytest.mark.parametrize("t_other, weeks, ok", [(3.0, 200, True), (1.0, 200, False), (-3.0, 200, False), (np.nan, 0, False)])
+def test_crypto_needs_the_third_gate(t_other, weeks, ok):
+    mk = market(frames())
+    mk.name = "crypto"
+    ranks = np.random.default_rng(0).random((len(mk.x), *mk.elig.shape)).astype(np.float32)
+    t = ff.screen(mk, planted_ics(mk, 0.1, 0.1), ranks).assign(t_other=t_other, weeks_other=weeks)
+    assert ff.finish(mk, t, ranks)["confirmed"][0] == ok
+
+
+def test_crypto_market_scores_stop_at_the_rebalance_close(monkeypatch):
+    """第 k 週的分數用到再平衡那天收盤，不多也不少。"""
+    from tests.test_papers_xsec import make_inputs
+
+    inp = make_inputs()
+    syms, hours, *_ = crypto_like(days=400, n=3)
+    monkeypatch.setattr(ff, "hour_paths", lambda s: {})
+    monkeypatch.setattr(ff.lib2, "load_hours", lambda p, days, s: {k: pd.DataFrame(1.0, days, s) for k in ff.lib2.daily_from_hours(hours[syms[0]]).columns})
+    mk, m = ff.crypto_market(inp, extras=False)
+    k = 60
+    j = next(i for i in range(len(mk.p.syms)) if mk.elig[k, i])
+    a, c = mk.reb[k], m.p.close[:, j]
+    assert mk.weeks[k].dayofweek == 6
+    assert mk.x["ret_5"][1][k, j] == pytest.approx(c[a] / c[a - 5] - 1)
+    assert not mk.elig[:, mk.p.syms.index(px.HEDGE)].any()
