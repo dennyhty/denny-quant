@@ -161,7 +161,7 @@ def hmm_path(ret: pd.Series, K: int, start="2019-12-01") -> pd.DataFrame:
 
 def past_quantile(x: np.ndarray, q: float) -> np.ndarray:
     """第 k 個位置 = x[:k] 的 q 分位（不含自己）。"""
-    return pd.Series(x).expanding().quantile(q).shift().to_numpy()
+    return pd.Series(x).expanding().quantile(q).shift().to_numpy().copy()
 
 
 class Book:
@@ -338,12 +338,12 @@ def judge_v(name, B: Book, m: np.ndarray, nbs: list[np.ndarray], family: int = 8
     row = {"config": name, "n": len(x), "blocked_or_cut": float((m < 1).mean()), "mean_mult": m.mean(),
            "r_kept": B.r[m >= 1].mean(), "r_cut": B.r[m < 1].mean(), "diff_r": x.mean(), "half1": x[:h].mean(), "half2": x[h:].mean(),
            "diff_slip2": f["r_slip2"].mean(), "neighbors": "/".join(f"{v:+.4f}" for v in nb),
-           "sharpe_perm_pct": (ps[:, 0] < s1["sharpe"]).mean(), "dd_perm_pct": (ps[:, 1] < s1["max_dd"]).mean()}
+           "sharpe_perm_pct": np.mean(ps[:, 0] < s1["sharpe"]), "dd_perm_pct": np.mean(ps[:, 1] < s1["max_dd"])}
     row |= {f"{k}_base": v for k, v in s0.items()} | s1
     row |= {"dd_half1_base": dh0[0], "dd_half2_base": dh0[1], "dd_half1": dh1[0], "dd_half2": dh1[1],
             "raw_dd": dd(np.bincount(day, B.r * m, n)), "raw_total_r": (B.r * m).sum(), "base_total_r": B.r.sum()}
     if name[0] != "V":
-        return row
+        return row | {"sharpe_perm_pct": np.nan, "dd_perm_pct": np.nan}
     fam = family_p(f, family, GateConfig(family_trials=family))
     rob = _check_robustness(f, "r_net", GateConfig())
     ok = {"family_p": fam["status"] == "pass", "halves": row["half1"] > 0 and row["half2"] > 0, "double_slippage": row["diff_slip2"] > 0,

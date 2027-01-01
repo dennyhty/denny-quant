@@ -148,3 +148,16 @@ def test_judge_constant_multiplier_changes_nothing():
     x = rf.judge_v("ref", B, np.full(200, 0.5), [])
     assert x["diff_r"] == pytest.approx(0) and x["max_dd"] == pytest.approx(x["max_dd_base"])
     assert x["raw_total_r"] == pytest.approx(x["base_total_r"] / 2)
+
+
+def test_v1_no_limit_first_year_then_blocks_pileups():
+    """前一年不限制；之後突然堆一大疊同方向的單會被擋，反方向的單（降低整包風險）可以開。"""
+    ix = pd.date_range("2024-01-01", "2025-06-01", tz="UTC")
+    a = np.random.default_rng(6).normal(0, 0.03, len(ix))
+    ret = pd.DataFrame({"A": a, "B": a * 1.01}, ix)
+    rows = [("A", 1, d, d + pd.Timedelta(hours=4), 0.1) for d in ix[40:420]]
+    t = ix[450]
+    rows += [("B", 1, t + pd.Timedelta(minutes=k), t + pd.Timedelta(days=5), 0.1) for k in range(6)]
+    rows += [("B", -1, t + pd.Timedelta(minutes=9), t + pd.Timedelta(days=5), 0.1)]
+    m = rf.v1(book(rows, ret))
+    assert m[:365].all() and m[-4:-1].sum() == 0 and m[-1] == 1
