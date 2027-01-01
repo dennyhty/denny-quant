@@ -71,6 +71,10 @@
     {
       "name": "其他策略",
       "items": [
+        {"date": "2027-01-01", "title": "總風險上限、市場狀態、期限結構、穩定幣流量、做市（11 組）", "file": "signals/report_regime_flow_20270101.md", "status": "rejected",
+         "summary": "用持倉相關度、市場狀態或未保本張數限制維加斯的總風險，同樣風險下回撤幾乎沒變小，被擋掉的單反而比平均更賺。獨立策略最接近的是穩定幣供給急增做多、急減做空 BTC／ETH（每筆 +0.180R），統計和參數穩定度沒過。"},
+        {"date": "2027-01-01", "title": "書、論文、社群裡沒測過的 28 組策略", "file": "signals/report_books_papers_20270101.md", "status": "rejected",
+         "summary": "IBS、週二反轉、跳空買進、多商品順勢、個股與幣的橫向因子、波動突破、山寨／BTC 比值順勢、跨資產訊號等，都和維加斯低相關，但扣成本後沒有一組過關。最接近的是山寨／BTC 比值順勢（每筆 +0.154R，2026 年賠錢）。"},
         {"date": "2026-10-18", "title": "美股 / 商品代幣", "file": "signals/report_rwa_underlying_20261018.md", "status": "observe",
          "summary": "用現貨長歷史補回測，維加斯在美股、商品都沒有優勢，維持只觀察。"},
         {"date": "2026-10-18", "title": "諧波型態", "file": "signals/report_harmonic_20261018.md", "status": "rejected",
