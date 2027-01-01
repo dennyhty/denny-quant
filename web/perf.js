@@ -469,58 +469,145 @@
     return `<svg viewBox="0 0 ${W} ${H}" class="hist" role="img" aria-label="每筆 R 分布">${bars}${labels}</svg>`;
   }
 
-  // ---------- 多因子：各資產最新因子分數（研究結果，不是持倉） ----------
-  let fac = null;
-  const fs = { cls: "crypto", side: "all", tier: "all", q: "", sort: "rank" };
+  // ---------- 多因子：研究結果（不是持倉，不下單） ----------
+  let fac = null, facRes = null;
+  const fs = { view: "asset", cat: "all", strat: "", q: "", sort: "total_r", fmk: "all", fconf: false, smk: "all", side: "all", tier: "all" };
   const fmtS = (v) => v == null ? "–" : (v > 0 ? "+" : "") + v.toFixed(2);
-  const sCls = (v) => v == null ? "" : v >= 0.2 ? "pos" : v <= -0.2 ? "neg" : "";
-  function sparkSvg(a) {
+  const fmtR = (v, d = 3) => v == null ? "–" : (v > 0 ? "+" : "") + v.toFixed(d);
+  const sCls = (v, th = 0) => v == null ? "" : v > th ? "pos" : v < -th ? "neg" : "";
+  const MK = { crypto: "加密幣", stock: "美股", macro: "指數／商品／外匯／債券" };
+  function sparkSvg(a, lo = -0.5, hi = 0.5) {
     const v = a.filter((x) => x != null);
     if (v.length < 2) return "";
-    const w = 60, ht = 16, lo = -0.5, hi = 0.5;
+    const w = 60, ht = 16;
     const pts = a.map((x, i) => x == null ? null : `${(i / (a.length - 1) * w).toFixed(1)},${((hi - x) / (hi - lo) * ht).toFixed(1)}`).filter(Boolean);
+    return `<svg width="${w}" height="${ht}" viewBox="0 0 ${w} ${ht}"><polyline fill="none" stroke="#8a91a0" stroke-width="1.5" points="${pts.join(" ")}"/></svg>`;
+  }
+  function curveSvg(c) {
+    const y = c.cum_r.filter((x) => x != null);
+    if (y.length < 2) return "";
+    const lo = Math.min(0, ...y), hi = Math.max(0, ...y), w = 80, ht = 20;
+    const pts = c.cum_r.map((x, i) => `${(i / (c.cum_r.length - 1) * w).toFixed(1)},${((hi - (x ?? 0)) / (hi - lo || 1) * ht).toFixed(1)}`);
     return `<svg width="${w}" height="${ht}" viewBox="0 0 ${w} ${ht}"><polyline fill="none" stroke="#8a91a0" stroke-width="1.5" points="${pts.join(" ")}"/></svg>`;
   }
   async function renderFactors() {
     dropCharts();
     const el = $id("factors-view");
-    try { if (!fac) fac = await getJson("perf/factors.json"); } catch (e) { el.innerHTML = `<div class="panel">多因子資料讀不到：${h(e.message)}</div>`; return; }
-    const F = fac, cur = F.classes.find((c) => c.id === fs.cls) || F.classes[0];
-    const inCls = F.assets.filter((a) => a.cls === cur.id);
-    const tiers = [...new Set(inCls.map((a) => a.tier))];
+    try {
+      if (!facRes) facRes = await getJson("perf/factor_results.json");
+      if (!fac) fac = await getJson("perf/factors.json");
+    } catch (e) { el.innerHTML = `<div class="panel">多因子資料讀不到：${h(e.message)}</div>`; return; }
+    const R = facRes;
+    if (!fs.strat) fs.strat = "crypto_F1";
+    const views = [["asset", "各資產結果"], ["strat", "策略總覽"], ["factor", "因子"], ["score", "最新分數（加密幣）"]];
     el.innerHTML = `
       <div class="panel">
-        <h3>多因子分數</h3>
-        <p class="muted">這是研究結果，不是持倉，也不會下單。每個資產每週依 6 類因子打分，分數是橫向名次（+0.5 最強、-0.5 最弱），總分前 20% 標「多」、後 20% 標「空」。資料到 ${h(F.week)}。目前整組回測沒過上線門檻。</p>
-        <div class="chips" id="f-cls">${F.classes.map((c) => `<button data-c="${c.id}" class="${c.id === cur.id ? "on" : ""}">${h(c.label)}${c.status === "pending" ? "（未測）" : ` ${F.assets.filter((a) => a.cls === c.id).length}`}</button>`).join("")}</div>
-        <p class="muted">${h(cur.note)}</p>
+        <h3>多因子</h3>
+        <p class="muted">這是研究結果，不是持倉，也不會下單。<b>全部 ${R.strategies.length} 組策略都沒過上線門檻（未過關）</b>，數字是回測貢獻，不是該交易什麼的建議。1R = 帳戶 ${R.risk_pct}% 風險的一週倉位，資料到 ${h(R.asof)}。</p>
+        <div class="chips" id="f-view">${views.map(([k, t]) => `<button data-v="${k}" class="${fs.view === k ? "on" : ""}">${t}</button>`).join("")}</div>
       </div>
       <div class="panel" id="f-body"></div>`;
-    el.querySelectorAll("#f-cls [data-c]").forEach((b) => b.addEventListener("click", () => { fs.cls = b.dataset.c; fs.side = fs.tier = "all"; renderFactors(); }));
+    el.querySelectorAll("#f-view [data-v]").forEach((b) => b.addEventListener("click", () => { fs.view = b.dataset.v; fs.q = ""; renderFactors(); }));
     const body = $id("f-body");
-    if (cur.status === "pending" || !inCls.length) { body.innerHTML = `<div class="empty">${h(cur.label)}還沒有測試結果，測完會放在這裡。</div>`; return; }
-    body.innerHTML = `
-      <input id="f-q" class="search" placeholder="搜尋資產（例如 BTC、SOL）" value="${h(fs.q)}">
-      <div class="chips" id="f-side">${[["all", "全部"], ["多", "看多"], ["空", "看空"], ["中性", "中性"]].map(([k, t]) => `<button data-s="${k}" class="${fs.side === k ? "on" : ""}">${t}</button>`).join("")}</div>
-      <div class="chips" id="f-tier">${["all", ...tiers].map((k) => `<button data-t="${k}" class="${fs.tier === k ? "on" : ""}">${k === "all" ? "所有市值" : "市值" + h(k)}</button>`).join("")}</div>
-      <div id="f-tbl"></div>`;
-    const draw = () => {
-      const q = fs.q.trim().toLowerCase();
-      let rows = inCls.filter((a) => (fs.side === "all" || a.side === fs.side) && (fs.tier === "all" || a.tier === fs.tier) && (!q || a.sym.toLowerCase().includes(q)));
-      const key = fs.sort;
-      rows.sort(key === "rank" ? (a, b) => a.rank - b.rank : key === "sym" ? (a, b) => a.sym.localeCompare(b.sym) : (a, b) => (b.groups[key] ?? -9) - (a.groups[key] ?? -9));
-      const th = (k, t, cls = "num") => `<th class="${cls}" data-k="${k}" style="cursor:pointer">${h(t)}${fs.sort === k ? " ▾" : ""}</th>`;
-      $id("f-tbl").innerHTML = rows.length ? `<div class="tbl"><table><thead><tr>${th("sym", "資產", "")}${th("rank", "總分")}<th class="hide-sm">方向</th><th class="hide-sm">近 12 週</th>${F.factor_groups.map((g) => th(g, g, "num hide-sm")).join("")}</tr></thead><tbody>${rows.map((a) => `<tr>
-        <td><b>${h(a.sym)}</b> <span class="muted">${h(a.tier)}</span></td><td class="num ${sCls(a.composite)}">${fmtS(a.composite)} <span class="muted">#${a.rank}</span></td>
-        <td class="hide-sm">${a.side === "中性" ? "–" : a.side === "多" ? `<span class="pos">多</span>` : `<span class="neg">空</span>`}</td><td class="hide-sm">${sparkSvg(a.hist)}</td>
-        ${F.factor_groups.map((g) => `<td class="num hide-sm ${sCls(a.groups[g])}">${fmtS(a.groups[g])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
-        <p class="muted">${rows.length} / ${inCls.length} 個資產。點欄位標題可以排序；手機上只顯示總分，要看各因子請用電腦。</p>` : `<div class="empty">沒有符合的資產</div>`;
-      $id("f-tbl").querySelectorAll("th[data-k]").forEach((t) => t.addEventListener("click", () => { fs.sort = t.dataset.k; draw(); }));
-    };
-    draw();
-    $id("f-q").addEventListener("input", (e) => { fs.q = e.target.value; draw(); });
-    body.querySelectorAll("#f-side [data-s]").forEach((b) => b.addEventListener("click", () => { fs.side = b.dataset.s; body.querySelectorAll("#f-side button").forEach((x) => x.classList.toggle("on", x === b)); draw(); }));
-    body.querySelectorAll("#f-tier [data-t]").forEach((b) => b.addEventListener("click", () => { fs.tier = b.dataset.t; body.querySelectorAll("#f-tier button").forEach((x) => x.classList.toggle("on", x === b)); draw(); }));
+    const chips = (id, attr, items, cur) => `<div class="chips" id="${id}">${items.map(([k, t]) => `<button data-${attr}="${h(k)}" class="${cur === k ? "on" : ""}">${h(t)}</button>`).join("")}</div>`;
+    const bind = (id, attr, key, draw) => body.querySelectorAll(`#${id} [data-${attr}]`).forEach((b) => b.addEventListener("click", () => {
+      fs[key] = b.dataset[attr]; body.querySelectorAll(`#${id} button`).forEach((x) => x.classList.toggle("on", x === b)); draw();
+    }));
+    const sortTh = (k, t, cls = "num") => `<th class="${cls}" data-k="${k}" style="cursor:pointer">${h(t)}${fs.sort === k ? " ▾" : ""}</th>`;
+
+    if (fs.view === "asset") {
+      const cats = [...new Set(R.assets.map((a) => a.category))];
+      const sts = R.strategies;
+      body.innerHTML = `
+        <input id="f-q" class="search" placeholder="搜尋資產（例如 BTC、黃金、AAPL）" value="${h(fs.q)}">
+        ${chips("f-cat", "c", [["all", `全部 ${R.assets.length}`], ...cats.map((c) => [c, `${c} ${R.assets.filter((a) => a.category === c).length}`])], fs.cat)}
+        <label class="muted">看哪一組策略：<select id="f-st">${sts.map((s) => `<option value="${h(s.id)}" ${s.id === fs.strat ? "selected" : ""}>${h(s.id)} ${h(s.name)}</option>`).join("")}</select></label>
+        <div id="f-tbl"></div>`;
+      const draw = () => {
+        const q = fs.q.trim().toLowerCase(), sid = fs.strat;
+        const rows = R.assets.filter((a) => a.strategies[sid] && (fs.cat === "all" || a.category === fs.cat) &&
+          (!q || `${a.symbol} ${a.name}`.toLowerCase().includes(q))).map((a) => ({ a, s: a.strategies[sid] }));
+        const key = fs.sort === "sym" ? null : fs.sort;
+        rows.sort(key ? (x, y) => (y.s[key] ?? -1e9) - (x.s[key] ?? -1e9) : (x, y) => x.a.symbol.localeCompare(y.a.symbol));
+        const st = sts.find((s) => s.id === sid);
+        $id("f-tbl").innerHTML = rows.length ? `<p class="muted">${h(st.name)}（${h(st.period)}）：<span class="neg">未過關</span>，${h((st.fail_reasons || []).join("、"))}。各資產是它對這組策略的貢獻：合計 R 是整段期間加總，每週 R 是持有週的平均（扣成本）。</p>
+          <div class="tbl"><table><thead><tr>${sortTh("sym", "資產", "")}${sortTh("weeks", "持有週")}${sortTh("total_r", "合計 R")}${sortTh("net_r", "每週 R", "num hide-sm")}${sortTh("long_r", "多單", "num hide-sm")}${sortTh("short_r", "空單", "num hide-sm")}</tr></thead><tbody>${rows.map(({ a, s }) => `<tr>
+          <td><b>${h(a.name === a.symbol ? a.symbol.replace("USDT", "") : a.name)}</b> <span class="muted">${h(a.name === a.symbol ? "" : a.symbol)} ${h(a.category)}</span></td>
+          <td class="num">${s.weeks ?? "–"}</td><td class="num ${sCls(s.total_r)}">${fmtR(s.total_r, 1)}</td><td class="num hide-sm ${sCls(s.net_r)}">${fmtR(s.net_r)}</td>
+          <td class="num hide-sm ${sCls(s.long_r)}">${fmtR(s.long_r)}</td><td class="num hide-sm ${sCls(s.short_r)}">${fmtR(s.short_r)}</td></tr>`).join("")}</tbody></table></div>
+          <p class="muted">${rows.length} 個資產。點欄位標題排序。</p>` : `<div class="empty">這組策略沒有符合的資產${q && R.assets.some((a) => `${a.symbol} ${a.name}`.toLowerCase().includes(q)) ? "。這個資產屬於別的市場，請把上面的分類改成它的類別，或換一組策略" : ""}</div>`;
+        $id("f-tbl").querySelectorAll("th[data-k]").forEach((t) => t.addEventListener("click", () => { fs.sort = t.dataset.k; draw(); }));
+      };
+      draw();
+      $id("f-q").addEventListener("input", (e) => { fs.q = e.target.value; draw(); });
+      $id("f-st").addEventListener("change", (e) => { fs.strat = e.target.value; draw(); });
+      const catMk = (c) => { const a = R.assets.find((x) => x.category === c); return a ? a.market : null; };
+      const fillSel = () => {
+        const mk = fs.cat === "all" ? null : catMk(fs.cat);
+        const list = sts.filter((s) => !mk || s.market === mk);
+        if (!list.some((s) => s.id === fs.strat)) fs.strat = (list.find((s) => s.id.endsWith("_W2")) || list[0]).id;
+        $id("f-st").innerHTML = list.map((s) => `<option value="${h(s.id)}" ${s.id === fs.strat ? "selected" : ""}>${h(s.id)} ${h(s.name)}</option>`).join("");
+      };
+      fillSel();
+      bind("f-cat", "c", "cat", () => { fillSel(); draw(); });
+    } else if (fs.view === "strat") {
+      const draw = () => {
+        const rows = R.strategies.filter((s) => fs.smk === "all" || s.market === fs.smk);
+        $id("f-tbl").innerHTML = `<div class="tbl"><table><thead><tr><th>策略</th><th class="num">每週 R</th><th class="num hide-sm">年化</th><th class="num hide-sm">Sharpe</th><th class="num hide-sm">最大回撤</th><th class="hide-sm">累計</th><th>結果</th></tr></thead><tbody>${rows.map((s) => `<tr>
+          <td><b>${h(s.id)}</b> ${h(s.name)}<br><span class="muted">${h(s.period)}，平均 ${s.positions ?? "–"} 個倉位</span></td>
+          <td class="num ${sCls(s.net_r)}">${fmtR(s.net_r)}</td><td class="num hide-sm ${sCls(s.ann_pct)}">${s.ann_pct == null ? "–" : s.ann_pct.toFixed(1) + "%"}</td>
+          <td class="num hide-sm">${s.sharpe == null ? "–" : s.sharpe.toFixed(2)}</td><td class="num hide-sm neg">${s.max_dd_pct == null ? "–" : s.max_dd_pct.toFixed(1) + "%"}</td>
+          <td class="hide-sm">${curveSvg(s.curve)}</td><td><span class="neg">${s.passed ? "過關" : "未過關"}</span><br><span class="muted">${h((s.fail_reasons || []).join("、"))}</span></td></tr>`).join("")}</tbody></table></div>
+          <p class="muted">加密幣的 crypto_T1（主動買單占比）是最接近的線索，但賺的主要是空單，而且是看過結果才挑出來的，所以不算數。</p>`;
+      };
+      body.innerHTML = `${chips("f-smk", "m", [["all", "全部"], ...Object.entries(MK)], fs.smk)}<div id="f-tbl"></div>`;
+      draw(); bind("f-smk", "m", "smk", draw);
+    } else if (fs.view === "factor") {
+      const cats = [...new Set(R.factors.map((f) => f.category))];
+      body.innerHTML = `<input id="f-q" class="search" placeholder="搜尋因子名稱" value="${h(fs.q)}">
+        ${chips("f-fmk", "m", [["all", "全部市場"], ...Object.entries(MK)], fs.fmk)}
+        <label class="muted"><input type="checkbox" id="f-conf" ${fs.fconf ? "checked" : ""}> 只看確認有預測力的</label>
+        <div id="f-tbl"></div>`;
+      const draw = () => {
+        const q = fs.q.trim().toLowerCase();
+        const rows = R.factors.filter((f) => (fs.fmk === "all" || f.market === fs.fmk) && (!fs.fconf || f.confirmed) && (!q || `${f.name} ${f.category}`.toLowerCase().includes(q)));
+        rows.sort((a, b) => (b.ic_confirm ?? -9) - (a.ic_confirm ?? -9));
+        $id("f-tbl").innerHTML = rows.length ? `<p class="muted">IC 是因子分數和下週報酬的相關（越大越有預測力，0.02 以上才算有點東西）。「確認」= 換一批期間也成立，只代表排名有預測力，不代表扣成本後會賺錢。</p>
+          <div class="tbl"><table><thead><tr><th>因子</th><th class="hide-sm">市場</th><th class="num">找到時 IC</th><th class="num">確認 IC</th><th class="num hide-sm">其他幣 IC</th><th class="num hide-sm">單獨 R</th><th>確認</th></tr></thead><tbody>${rows.slice(0, 300).map((f) => `<tr>
+          <td><b>${h(f.name)}</b> <span class="muted">${h(f.category)}</span></td><td class="hide-sm">${h(MK[f.market] || f.market)}</td>
+          <td class="num ${sCls(f.ic_discovery, 0.01)}">${fmtR(f.ic_discovery)}</td><td class="num ${sCls(f.ic_confirm, 0.01)}">${fmtR(f.ic_confirm)}</td>
+          <td class="num hide-sm ${sCls(f.ic_other, 0.01)}">${fmtR(f.ic_other)}</td><td class="num hide-sm ${sCls(f.net_r)}">${fmtR(f.net_r)}</td>
+          <td>${f.confirmed ? `<span class="pos">✓</span>` : f.same_as_confirmed ? `<span class="muted">重複</span>` : "–"}</td></tr>`).join("")}</tbody></table></div>
+          <p class="muted">${rows.length} 個因子${rows.length > 300 ? "，只列前 300 個" : ""}，依確認 IC 排序。</p>` : `<div class="empty">沒有符合的因子</div>`;
+      };
+      draw();
+      $id("f-q").addEventListener("input", (e) => { fs.q = e.target.value; draw(); });
+      $id("f-conf").addEventListener("change", (e) => { fs.fconf = e.target.checked; draw(); });
+      bind("f-fmk", "m", "fmk", draw);
+    } else {
+      const F = fac, inCls = F.assets;
+      const tiers = [...new Set(inCls.map((a) => a.tier))];
+      body.innerHTML = `<p class="muted">加密幣各資產最新一週（${h(F.week)}）的 6 類因子分數，橫向名次，+0.5 最強、-0.5 最弱，總分前 20% 標「多」、後 20% 標「空」。</p>
+        <input id="f-q" class="search" placeholder="搜尋資產（例如 BTC、SOL）" value="${h(fs.q)}">
+        ${chips("f-side", "s", [["all", "全部"], ["多", "看多"], ["空", "看空"], ["中性", "中性"]], fs.side)}
+        ${chips("f-tier", "t", [["all", "所有市值"], ...tiers.map((k) => [k, "市值" + k])], fs.tier)}<div id="f-tbl"></div>`;
+      if (fs.sort === "total_r") fs.sort = "rank";
+      const draw = () => {
+        const q = fs.q.trim().toLowerCase();
+        const rows = inCls.filter((a) => (fs.side === "all" || a.side === fs.side) && (fs.tier === "all" || a.tier === fs.tier) && (!q || a.sym.toLowerCase().includes(q)));
+        const key = fs.sort;
+        rows.sort(key === "rank" ? (a, b) => a.rank - b.rank : key === "sym" ? (a, b) => a.sym.localeCompare(b.sym) : (a, b) => (b.groups[key] ?? -9) - (a.groups[key] ?? -9));
+        $id("f-tbl").innerHTML = rows.length ? `<div class="tbl"><table><thead><tr>${sortTh("sym", "資產", "")}${sortTh("rank", "總分")}<th class="hide-sm">方向</th><th class="hide-sm">近 12 週</th>${F.factor_groups.map((g) => sortTh(g, g, "num hide-sm")).join("")}</tr></thead><tbody>${rows.map((a) => `<tr>
+          <td><b>${h(a.sym)}</b> <span class="muted">${h(a.tier)}</span></td><td class="num ${sCls(a.composite, 0.2)}">${fmtS(a.composite)} <span class="muted">#${a.rank}</span></td>
+          <td class="hide-sm">${a.side === "中性" ? "–" : a.side === "多" ? `<span class="pos">多</span>` : `<span class="neg">空</span>`}</td><td class="hide-sm">${sparkSvg(a.hist)}</td>
+          ${F.factor_groups.map((g) => `<td class="num hide-sm ${sCls(a.groups[g], 0.2)}">${fmtS(a.groups[g])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+          <p class="muted">${rows.length} / ${inCls.length} 個資產。手機上只顯示總分。</p>` : `<div class="empty">沒有符合的資產</div>`;
+        $id("f-tbl").querySelectorAll("th[data-k]").forEach((t) => t.addEventListener("click", () => { fs.sort = t.dataset.k; draw(); }));
+      };
+      draw();
+      $id("f-q").addEventListener("input", (e) => { fs.q = e.target.value; draw(); });
+      bind("f-side", "s", "side", draw); bind("f-tier", "t", "tier", draw);
+    }
   }
 
   // ---------- 策略研究 ----------

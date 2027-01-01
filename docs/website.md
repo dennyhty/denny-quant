@@ -7,7 +7,7 @@
 | 訊號 | 幣安 USDT 永續的實盤維加斯 4H / 2H 和日線吞沒 1D（2026-11-23 起）訊號列表和圖表；上方一行回測摘要（`web/perf/summary.json`）和網站訊號紀錄 | `signal_snapshot.py` 每 15 分鐘用幣安 K 線掃描，`data/state.json` |
 | 績效 → 幣安自動交易 | VPS 上自動交易的實際紀錄：勝率、平均 R、累計 R、已實現損益、回撤、持倉、最近平倉 | VPS 的 `deploy/trader_feed.py` → GitHub secret `TRADER_FEED_URL` → `data/trader.json` |
 | 績效 → 維加斯回測 | 實盤規則回測：CAGR、單利年化、最大回撤、Sharpe、Sortino、Calmar、勝率、獲利因子、資金曲線、回撤、滾動期望值、逐年、每月、多空拆開、R 分布 | `web/perf/vegas_backtest.json`（`research/site_performance.py` 產生，固定資料） |
-| 多因子 | 各資產最新一週的 6 類因子分數，可依資產類別、多空、市值篩選和搜尋。只是研究結果，不是持倉，不下單；其他資產類別測完才會有資料 | `web/perf/factors.json`，由 `python -m research.papers_xsec_data` 再 `python -m research.multifactor_site` 產生（手動，不會自動更新） |
+| 多因子 | 多因子研究結果，不是持倉、不下單：各資產的回測貢獻（加密幣、美股、指數、商品、外匯、債券，可搜尋和分類篩選）、15 組策略總覽（全部未過關）、因子表、加密幣最新分數 | `web/perf/factor_results.json`（從多因子研究 PR 的 `reports/signals/factor_results_*.json` 複製）和 `web/perf/factors.json`（`python -m research.multifactor_site` 產生），都是手動更新 |
 | 策略研究 | 所有研究報告的索引（已上線 / 觀察組 / 待決定 / 不採用）和全文 | `web/perf/research.json` + `reports/**/*.md` |
 
 ## 讓網站看到幣安自動交易的紀錄（VPS 上做一次）
