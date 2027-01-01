@@ -1,0 +1,35 @@
+cfg,check,status,detail
+L1,n_clusters,pass,41 個獨立月
+L1,family_p,fail,單組 p：進場日+方向 99.771%、出場日+方向 99.771%、ISO週(進場) 99.772%、月(進場) 98.569%、自助法 98.545%；最差 99.772% x 家族 24 組；41 個獨立月（<= 50，上限減半）
+L1,halves,fail,依進場時間前半 -0.0624R、後半 -0.0396R
+L1,beats_control,fail,策略 -0.0510R；對照 -0.0555R、-0.0618R、-0.0293R
+L1,double_slippage,fail,滑價加倍後平均 -0.0612R
+L1,plateau,fail,主設定 -0.0510R；3 組鄰近：-0.0520、-0.0608、-0.0661
+L1,baseline_corr,skipped,沒提供基準帳本，略過（不算通過）
+L1,robust_drop_coins,fail,"拿掉總 R 最高的 5 個幣（ETHUSDT, BTCUSDT）後平均 +nanR"
+L1,robust_drop_year,fail,拿掉最好的一年（2023，合計 -0.3R）後平均 -0.0528R
+L1,robust_drop_days,fail,"拿掉最好的 5 個出場日（2025-08-25, 2024-12-18, 2026-02-05, 2025-07-09, 2024-12-09；合計 +6.8R）後平均 -0.0671R"
+L1,n_trades,info,共 459 筆
+L1,mean_in_sample,info,樣本內（< 2024-01-01）21 筆，平均 -0.0134R
+L1,mean_oos,info,樣本外（>= 2024-01-01）438 筆，平均 -0.0528R
+L1,cluster_t,info,進場日+方向 -2.86、出場日+方向 -2.86、ISO週(進場) -2.89、月(進場) -2.30；試了 2401 組設定，門檻 4.10；未校正門檻 2.0：最小 t 也未達標
+L1,deflated_sharpe,info,年化夏普 -1.53，1237 天，偏態 -1.03，峰度 25.1，試驗數 2401
+L1,beats_random,info,策略 - 隨機 = +0.0046R，標準誤 0.0224（4 個共同年份，3 年為正；隨機基準 2295 筆）
+L1,sides,info,多單 244 筆 -0.0357R；空單 215 筆 -0.0684R
+L2,n_clusters,pass,41 個獨立月
+L2,family_p,fail,單組 p：進場日+方向 100.000%、出場日+方向 100.000%、ISO週(進場) 100.000%、月(進場) 99.992%、自助法 100.000%；最差 100.000% x 家族 24 組；41 個獨立月（<= 50，上限減半）
+L2,halves,fail,依進場時間前半 -0.0563R、後半 -0.0706R
+L2,beats_control,fail,策略 -0.0635R；對照 -0.0671R、-0.0656R、-0.0387R
+L2,double_slippage,fail,滑價加倍後平均 -0.0737R
+L2,plateau,fail,主設定 -0.0635R；3 組鄰近：-0.0662、-0.0698、-0.0635
+L2,baseline_corr,skipped,沒提供基準帳本，略過（不算通過）
+L2,robust_drop_coins,fail,"拿掉總 R 最高的 5 個幣（BTCUSDT, ETHUSDT）後平均 +nanR"
+L2,robust_drop_year,fail,拿掉最好的一年（2023，合計 -1.1R）後平均 -0.0642R
+L2,robust_drop_days,fail,"拿掉最好的 5 個出場日（2025-08-25, 2024-05-20, 2025-05-08, 2025-10-30, 2024-06-24；合計 +4.0R）後平均 -0.0734R"
+L2,n_trades,info,共 474 筆
+L2,mean_in_sample,info,樣本內（< 2024-01-01）22 筆，平均 -0.0493R
+L2,mean_oos,info,樣本外（>= 2024-01-01）452 筆，平均 -0.0642R
+L2,cluster_t,info,進場日+方向 -5.24、出場日+方向 -5.24、ISO週(進場) -4.94、月(進場) -4.22；試了 2401 組設定，門檻 4.10；未校正門檻 2.0：最小 t 也未達標
+L2,deflated_sharpe,info,年化夏普 -2.72，1237 天，偏態 -2.17，峰度 24.3，試驗數 2401
+L2,beats_random,info,策略 - 隨機 = +0.0036R，標準誤 0.0152（4 個共同年份，3 年為正；隨機基準 2370 筆）
+L2,sides,info,多單 249 筆 -0.0613R；空單 225 筆 -0.0659R
