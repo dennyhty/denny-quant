@@ -773,12 +773,12 @@ def utc(d: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def gate(res: dict, base: pd.DataFrame | None) -> dict:
+def gate(res: dict, base: pd.DataFrame | None, family: int | None = None) -> dict:
     """validation_gate；商品 <= 5 個的組把「拿掉前 5 大幣」換成每個商品都 > 0。"""
     from research.validation_gate import GateConfig, evaluate
     main = utc(res["main"])
     out = evaluate(main, baseline=base, random_baseline=[utc(c) for c in res["ctl"]], neighbors=[utc(n) for n in res["nb"]],
-                   cfg=GateConfig(family_trials=FAMILY[res["name"]], risk=0.003))
+                   cfg=GateConfig(family_trials=family or FAMILY[res["name"]], risk=0.003))
     if main["symbol"].nunique() <= 5:
         g = main.groupby("symbol")["r_net"].mean()
         ok = bool((g > 0).all())
@@ -796,7 +796,7 @@ def summary(res: dict, g: dict, base: pd.DataFrame | None) -> dict:
     day = daily_returns(m, "r_net", 0.003)
     row = {"config": res["name"], "n": len(m), "symbols": m["symbol"].nunique(), "first": f"{m['time'].min():%Y-%m-%d}", "gross_r": m["r"].mean(),
            "net_r": x.mean(), "win": (x > 0).mean(), "t_worst": min(cluster_t_values(m, "r_net").values()), "p": ck["family_p"].get("p"),
-           "family": FAMILY[res["name"]], "family_p": ck["family_p"]["value"], "half1": ck["halves"]["value"][0], "half2": ck["halves"]["value"][1],
+           "family": ck["family_p"].get("family_trials"), "family_p": ck["family_p"]["value"], "half1": ck["halves"]["value"][0], "half2": ck["halves"]["value"][1],
            "r_slip2": m["r_slip2"].mean(), "long_r": x[m["side"] > 0].mean(), "short_r": x[m["side"] < 0].mean(),
            "r_2026": x[m["time"].dt.year == 2026].mean(), "controls": "/".join(f"{mean(c):+.3f}" for c in res["ctl"]),
            "neighbors": "/".join(f"{mean(c):+.3f}" for c in res["nb"]), "vegas_corr": ck["baseline_corr"]["value"],
