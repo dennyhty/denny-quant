@@ -502,11 +502,13 @@ def short_picker(members: np.ndarray, pool: np.ndarray, tradable: np.ndarray, he
 COLS = ("sym_i", "week", "day", "pnl", "fund", "fee", "slip", "side")
 
 
-def simulate(p: cx.Panel, reb: np.ndarray, picker, start: str = "2020-01-01", slip_mult: float = 1.0, fee: float = FEE):
+def simulate(p: cx.Panel, reb: np.ndarray, picker, start: str = "2020-01-01", slip_mult: float = 1.0, fee: float = FEE,
+             hedge: str = HEDGE, slip_by_sym: np.ndarray | None = None, borrow: np.ndarray | None = None):
     """回傳 (各列, 組合日損益)。各列的損益單位是 R（1R = 帳戶 0.25%）；日損益是帳戶比例。
-    slip_mult 只放大滑價（r_slip2 另外也一併算好）。"""
+    slip_mult 只放大滑價（r_slip2 另外也一併算好）。
+    非加密幣用：hedge 對沖標的、slip_by_sym 每標的每邊滑價 bp（取代成交額分級）、borrow 每標的每天多空都要付的持有成本（比例）。"""
     n, T = len(p.syms), len(p.days)
-    b = p.syms.index(HEDGE)
+    b = p.syms.index(hedge)
     first = pd.Timestamp(start, tz="UTC")
     ks = [k for k, a in enumerate(reb) if p.days[a] >= first - pd.Timedelta(days=1)]
     slip_bps = np.vectorize(slippage_bps)
@@ -551,7 +553,7 @@ def simulate(p: cx.Panel, reb: np.ndarray, picker, start: str = "2020-01-01", sl
 
         trade = np.abs(new - old)
         fee_c = trade * fee
-        slip_c = trade * slip_bps(p.adv[a]) / 1e4 * slip_mult
+        slip_c = trade * (slip_bps(p.adv[a]) if slip_by_sym is None else slip_by_sym) / 1e4 * slip_mult
         for s in np.flatnonzero(trade > 0):
             if s == b:
                 continue
@@ -581,6 +583,9 @@ def simulate(p: cx.Panel, reb: np.ndarray, picker, start: str = "2020-01-01", sl
         q_hedge = h / px[b]
         pnl = q_leg * np.diff(c, axis=0) + q_hedge * np.diff(cb)[:, None]
         fund = -(q_leg * c[:-1] * p.fund[d][:, legs] + q_hedge * (cb[:-1] * p.fund[d, b])[:, None])
+        if borrow is not None:
+            share = np.abs(h) / max(np.abs(h).sum(), 1e-12)          # 對沖只付淨部位的成本，再攤回各部位
+            fund = fund - (np.abs(q_leg) * c[:-1] * borrow[legs] + np.abs(q_hedge.sum()) * cb[:-1][:, None] * borrow[b] * share)
         sym = np.broadcast_to(legs, pnl.shape).ravel()
         day = np.repeat(d, len(legs))
         side = np.broadcast_to(np.sign(w[legs]), pnl.shape).ravel()
