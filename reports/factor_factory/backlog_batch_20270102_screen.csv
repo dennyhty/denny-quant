@@ -1,0 +1,4 @@
+factor,category,weeks_d,ic_d,t_d,weeks_c,ic_c,t_c,p_d,batch,found,p_c,pass2,sign,tainted,ic_other,t_other,weeks_other,confirmed,p_other,no_other,distinct
+peer_mom_7,領先落後,178,-0.015068,-1.3975,151,0.018487,1.5581,0.16401,1,False,,False,-1,False,-0.00065207,-0.066669,304,False,0.47344,False,False
+coskew_120,風險,178,0.0070133,0.44503,151,0.0047223,0.318,0.65684,1,False,,False,1,False,0.014237,1.5732,302,False,0.058365,False,False
+spot_share_30,現貨,178,0.0053309,0.43891,151,-0.0096427,-0.74961,0.66126,1,False,,False,1,False,-0.020499,-1.9377,309,False,0.97321,False,False
