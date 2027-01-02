@@ -2,6 +2,7 @@ import math
 
 import pytest
 
+import research.trader_report as tr
 from research.trader_report import account_risk, build, day_cluster_se, stats, stop_r, to_md
 
 DAY = 86_400_000
@@ -124,3 +125,57 @@ def test_markdown_shows_account_risk():
     md = to_md(build(f, "day", NOW))
     assert "多單 2 張、空單 0 張" in md and "少約 1.0R" in md and "AUSDT" in md and "1 張掛單" in md
     assert "帳戶總風險" not in to_md(build(feed([]), "day", NOW))
+
+
+def strat(name, rows):
+    return [r | {"strategy": name} for r in rows]
+
+
+def other(name, rows):
+    return [n for n in notes_of(strat(name, rows)) if name in n]
+
+
+@pytest.mark.parametrize("name", list(tr.OTHERS))
+def test_other_strategies_have_a_baseline_matching_the_site(name):
+    import json
+    base = tr.other_baseline(name)
+    key = {"engulf_1d": "1D"}.get(name, name)
+    summary = json.loads((tr.PERF / "summary.json").read_text(encoding="utf-8"))
+    assert base["mean_r"] == pytest.approx(summary[key]["avg_r"]) and base["mean_r"] > 0
+    assert base["sd"] > 0.5  # 一筆的波動；太小就會亂提醒
+
+
+def test_every_non_vegas_live_strategy_is_registered():
+    from denny_quant.trader import bot
+    assert set(bot.STRATEGY_TEXT) == set(tr.OTHERS)
+
+
+@pytest.mark.parametrize("name", list(tr.OTHERS))
+def test_other_strategy_alert_fires_only_when_clearly_worse(name):
+    _, _, trades, days = tr.OTHERS[name]
+    per_day = math.ceil(trades / days)
+    bad = spread(days, per_day, lambda d, i: -1.0 if d % 5 else -0.8)
+    assert any("變差提醒" in n for n in other(name, bad))
+    assert not other(name, bad[:-per_day])  # 差一天就還不判斷
+    assert not other(name, spread(days - 1, per_day * 3, lambda d, i: -1.0))  # 筆數夠、天數不夠
+    base = tr.other_baseline(name)["mean_r"]
+    assert not other(name, spread(days, per_day, lambda d, i: base - 0.1 + (0.5 if d % 2 else -0.5)))  # 只差一點
+
+
+def test_other_strategy_alert_does_not_trust_a_tiny_live_spread():
+    # 20 筆都剛好 0R：實盤自己算的標準誤是 0，不能因此就說變差
+    rows = spread(10, 2, lambda d, i: 0.0)
+    assert day_cluster_se(rows)[0] == 0 and not other("upbit_listing", rows)
+
+
+def test_unknown_strategy_or_broken_baseline_is_reported(tmp_path):
+    assert any("找不到回測基準" in n for n in other("brand_new", [row(1, 1.0)]))
+    (tmp_path / "upbit_backtest.json").write_text('{"books": {"upbit_listing": {"metrics": {"avg_r": null}}}}')
+    assert tr.other_baseline("upbit_listing", tmp_path) is None and tr.other_baseline("delist_short", tmp_path) is None
+
+
+def test_other_strategies_do_not_touch_the_vegas_alert():
+    bad = spread(40, 3, lambda d, i: -1.0 if (d + i) % 3 else 0.5)
+    notes = notes_of(strat("engulf_1d", bad))
+    assert len(notes) == 1 and "engulf_1d" in notes[0]
+    assert len(notes_of(strat("vegas_trend", bad))) == 1 and "維加斯" in notes_of(strat("vegas_trend", bad))[0]

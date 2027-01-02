@@ -193,7 +193,7 @@ systemctl enable --now binance-trader@testnet
 - **狀態檔**：單的 id 是 `幣|1D|方向|訊號時間|engulf_1d`、client id 開頭是 `g1D…`（維加斯是 `v2H…`／`v4H…`），單裡有 `strategy` 欄；
   `processed` 多一個 `engulf_1d|1D`。舊狀態檔（沒有 `strategy` 欄）照常讀，那些單都是維加斯。平倉紀錄（ledger）、
   `deploy/trader_feed.py` 的輸出、`research/trader_report.py` 都帶 `strategy`（舊紀錄預設 `vegas_trend`），報告會分策略列；
-  降級提醒（比回測基準低）只看維加斯。
+  降級提醒每個策略各自跟自己的回測比（規則見 [system.md](system.md)「降級、下架」）。
 - **Telegram**：訊息用「日線吞沒」取代週期，例如「X/USDT 日線吞沒 做空訊號 @ 100，已掛限價單 …，3 天內沒成交就取消」、
   「X/USDT 日線吞沒 做空：進場 … @ …」、「…：持倉已滿 60 根 K 線，已市價平倉」。
 - **紙上交易**：PaperBroker 用同一個 tracker 模擬：3 根內價格碰到掛單價才成交（成交那根只算止損）→ 1R / 止損 / 60 根收盤平倉。
