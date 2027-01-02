@@ -374,6 +374,16 @@ def live_traits(d, e, cfgs) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def within_trait(d, j: int, nc: int, ns: int, rng) -> dict:
+    """補充：只和同一個特性組的幣比（同策略、同月、同方向），配對還剩多少。"""
+    ter = d["ter"][d["s"], d["m"], j].astype(np.int64) + 1
+    key = ((d["c"].astype(np.int64) * 84 + d["m"]) * 2 + (d["side"] > 0)) * 4 + ter
+    mu = np.bincount(key, d["r"]) / np.maximum(np.bincount(key), 1)
+    e = d["r"] - mu[key]
+    q = persistence(cube(d, e, d["m"], nc, ns), cube(d, e, d["xm"], nc, ns), rng, 100, "match")
+    return {k: q[k] for k in ("corr", "null_hi", "sd_true")}
+
+
 def load() -> dict:
     z = np.load(OUT / "trades.npz", allow_pickle=False)
     return {k: z[k] for k in z.files}
@@ -420,6 +430,8 @@ def run() -> dict:
         q = persistence(b_te, b_tr, rng, 200, "match")
         res[f"T5_inject_{size}"] = {k: q[k] for k in keys}
     res["S_rescue"] = rescue(d, e, cls, nc, ns)
+    for t in ("adv", "vol90"):
+        res[f"S_within_{t}"] = within_trait(d, TRAITS.index(t), nc, ns, rng)
     lt = live_traits(d, e, cfgs)
     lt.round(4).to_csv(REP / "coin_fit_live_vegas_20270102.csv", index=False)
     REP.mkdir(parents=True, exist_ok=True)
