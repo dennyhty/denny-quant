@@ -11,6 +11,7 @@ python -m research.trader_report --window all --file /path/to/trader.json   # �
 降級提醒（只通知，不自動減碼；2026-10-20 Denny 決定維加斯不設持倉上限和回撤煞車）：
 實盤滿 100 筆、且至少 30 個平倉日後，每筆平均比回測低 2 個標準誤以上。
 標準誤按「平倉日」分群（同一天的單是同一個行情，不當成獨立樣本；2026-11-02 Denny 同意）。
+維加斯以外的實盤策略也有提醒（只通知），各自跟網站上的回測比，規則見 other_strategy_note。
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import math
 import sys
 import time
 import urllib.request
+from pathlib import Path
 
 FEED = "https://dennyhty.github.io/denny-quant/data/trader.json"
 BASELINE_R = 0.094  # 誠實版回測，扣成本後每筆
@@ -28,6 +30,13 @@ BASELINE_WIN = 0.54
 STALE_MIN = 45  # 紀錄超過這麼久沒更新就提醒（trader 每個 K 線收盤才更新）
 DEMOTE_MIN_TRADES = 100
 DEMOTE_MIN_DAYS = 30  # 分群太少時群集標準誤不可靠
+PERF = Path(__file__).resolve().parents[1] / "web" / "perf"
+# 維加斯以外的實盤策略：（回測檔, 檔內的組合名稱, 至少幾筆, 至少幾個平倉日）。
+# 日線吞沒單多，門檻和維加斯一樣；事件策略一年只有十幾到一百筆，用 docs/validation.md 的最少 20 次。
+OTHERS = {"engulf_1d": ("engulf_backtest.json", "1D", 100, 30),
+          "new_listing": ("new_listing_backtest.json", "new_listing", 20, 10),
+          "delist_short": ("delist_backtest.json", "delist_short", 20, 10),
+          "upbit_listing": ("upbit_backtest.json", "upbit_listing", 20, 10)}
 WINDOWS = {"day": 1, "week": 7, "month": 30, "all": None}
 
 
@@ -79,6 +88,46 @@ def window_rows(ledger: list[dict], days: int | None, now_ms: float) -> list[dic
 def strategy_of(row: dict) -> str:
     """已平倉紀錄的策略；2026-11-23 以前的紀錄沒有 strategy 欄，都是維加斯。"""
     return row.get("strategy") or "vegas_trend"
+
+
+def other_baseline(strategy: str, perf: Path = PERF) -> dict | None:
+    """網站回測的每筆平均 R、它的標準誤（已按日分群）、和換算成每筆的波動。沒登記或檔案壞掉回傳 None。"""
+    if strategy not in OTHERS:
+        return None
+    fname, book, _, _ = OTHERS[strategy]
+    try:
+        m = json.loads((perf / fname).read_text(encoding="utf-8"))["books"][book]["metrics"]
+        se = abs(m["avg_r"] / m["t_cluster"])
+        out = {"mean_r": m["avg_r"], "se": se, "sd": se * math.sqrt(m["trades"])}
+    except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError):
+        return None
+    return out if all(math.isfinite(v) for v in out.values()) and out["sd"] > 0 else None
+
+
+def with_funding(rows: list[dict]) -> tuple[list[dict], int]:
+    """回測的 R 含資金費率，帳本的 r 不含（另記在 cost.funding，正 = 收到），比較前要加回去。
+    回傳（加好的紀錄, 沒有資金費率紀錄的筆數）；沒紀錄的照原本的 r 算。"""
+    fund = [(x.get("cost") or {}).get("funding") for x in rows]
+    return [{**x, "r": x["r"] + (f or 0.0)} for x, f in zip(rows, fund)], sum(f is None for f in fund)
+
+
+def other_strategy_note(strategy: str, rows: list[dict], perf: Path = PERF) -> str | None:
+    """維加斯以外的策略：實盤每筆平均比回測低超過 2 個標準誤就提醒（只通知，不停單、不減碼）。
+    標準誤取「實盤按日分群」和「回測波動換算到同樣筆數」較大的那個（筆數少時實盤自己算的會偏小），再加上回測本身的誤差。"""
+    base = other_baseline(strategy, perf)
+    if base is None:
+        return f"{strategy} 找不到回測基準，沒辦法檢查有沒有變差"
+    _, _, min_trades, min_days = OTHERS[strategy]
+    rows, unknown = with_funding(rows)
+    st = stats(rows)
+    if st["trades"] < min_trades or st["days"] < min_days:
+        return None
+    se = math.hypot(max(st["se_day"], base["sd"] / math.sqrt(st["trades"])), base["se"])
+    if st["mean_r"] >= base["mean_r"] - 2 * se:
+        return None
+    return (f"{strategy} 累積 {st['trades']} 筆（{st['days']} 個平倉日）每筆 {st['mean_r']:+.3f}R，"
+            f"比回測 {base['mean_r']:+.3f}R 低超過 2 個標準誤（變差提醒，只通知，不會停單"
+            + (f"；其中 {unknown} 筆沒有資金費率紀錄，沒算進去）" if unknown else "）"))
 
 
 # 每個止盈平掉的比例、第一個止盈 = 1R。沒列的策略到過止盈後，公開資料推不出剩多少倉位。
@@ -143,6 +192,9 @@ def build(feed: dict, window: str, now_ms: float | None = None) -> dict:
                 and not math.isnan(vegas_st["se_day"]) and vegas_st["mean_r"] < BASELINE_R - 2 * vegas_st["se_day"]):
             notes.append(f"維加斯累積 {vegas_st['trades']} 筆（{vegas_st['days']} 個平倉日）每筆 {vegas_st['mean_r']:+.3f}R，"
                          f"比回測 {BASELINE_R:+.3f}R 低超過 2 個標準誤（按日分群，降級提醒，只通知）")
+        for sname in by_strategy:
+            if sname != "vegas_trend" and (note := other_strategy_note(sname, [x for x in ledger if strategy_of(x) == sname])):
+                notes.append(note)
         books[name] = {"window": stats(rows), "all_time": allst, "by_strategy": by_strategy, "open_positions": len(b.get("positions", [])),
                        "open": [{k: p.get(k) for k in ("symbol", "interval", "side", "entry", "stop", "tps_hit", "unrealized_r") if k in p}
                                 for p in b.get("positions", [])],
