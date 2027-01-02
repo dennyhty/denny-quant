@@ -104,20 +104,30 @@ def other_baseline(strategy: str, perf: Path = PERF) -> dict | None:
     return out if all(math.isfinite(v) for v in out.values()) and out["sd"] > 0 else None
 
 
-def other_strategy_note(strategy: str, st: dict, perf: Path = PERF) -> str | None:
+def with_funding(rows: list[dict]) -> tuple[list[dict], int]:
+    """回測的 R 含資金費率，帳本的 r 不含（另記在 cost.funding，正 = 收到），比較前要加回去。
+    回傳（加好的紀錄, 沒有資金費率紀錄的筆數）；沒紀錄的照原本的 r 算。"""
+    fund = [(x.get("cost") or {}).get("funding") for x in rows]
+    return [{**x, "r": x["r"] + (f or 0.0)} for x, f in zip(rows, fund)], sum(f is None for f in fund)
+
+
+def other_strategy_note(strategy: str, rows: list[dict], perf: Path = PERF) -> str | None:
     """維加斯以外的策略：實盤每筆平均比回測低超過 2 個標準誤就提醒（只通知，不停單、不減碼）。
     標準誤取「實盤按日分群」和「回測波動換算到同樣筆數」較大的那個（筆數少時實盤自己算的會偏小），再加上回測本身的誤差。"""
     base = other_baseline(strategy, perf)
     if base is None:
         return f"{strategy} 找不到回測基準，沒辦法檢查有沒有變差"
     _, _, min_trades, min_days = OTHERS[strategy]
+    rows, unknown = with_funding(rows)
+    st = stats(rows)
     if st["trades"] < min_trades or st["days"] < min_days:
         return None
     se = math.hypot(max(st["se_day"], base["sd"] / math.sqrt(st["trades"])), base["se"])
     if st["mean_r"] >= base["mean_r"] - 2 * se:
         return None
     return (f"{strategy} 累積 {st['trades']} 筆（{st['days']} 個平倉日）每筆 {st['mean_r']:+.3f}R，"
-            f"比回測 {base['mean_r']:+.3f}R 低超過 2 個標準誤（變差提醒，只通知，不會停單）")
+            f"比回測 {base['mean_r']:+.3f}R 低超過 2 個標準誤（變差提醒，只通知，不會停單"
+            + (f"；其中 {unknown} 筆沒有資金費率紀錄，沒算進去）" if unknown else "）"))
 
 
 # 每個止盈平掉的比例、第一個止盈 = 1R。沒列的策略到過止盈後，公開資料推不出剩多少倉位。
@@ -182,8 +192,8 @@ def build(feed: dict, window: str, now_ms: float | None = None) -> dict:
                 and not math.isnan(vegas_st["se_day"]) and vegas_st["mean_r"] < BASELINE_R - 2 * vegas_st["se_day"]):
             notes.append(f"維加斯累積 {vegas_st['trades']} 筆（{vegas_st['days']} 個平倉日）每筆 {vegas_st['mean_r']:+.3f}R，"
                          f"比回測 {BASELINE_R:+.3f}R 低超過 2 個標準誤（按日分群，降級提醒，只通知）")
-        for sname, sb in by_strategy.items():
-            if sname != "vegas_trend" and (note := other_strategy_note(sname, sb["all_time"])):
+        for sname in by_strategy:
+            if sname != "vegas_trend" and (note := other_strategy_note(sname, [x for x in ledger if strategy_of(x) == sname])):
                 notes.append(note)
         books[name] = {"window": stats(rows), "all_time": allst, "by_strategy": by_strategy, "open_positions": len(b.get("positions", [])),
                        "open": [{k: p.get(k) for k in ("symbol", "interval", "side", "entry", "stop", "tps_hit", "unrealized_r") if k in p}
