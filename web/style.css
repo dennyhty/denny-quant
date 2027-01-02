@@ -225,3 +225,8 @@ a.rcard:active { opacity: .7; }
 
 /* 手機：對照表只留最常看的欄，不用橫向滑 */
 @media (max-width: 520px) { .tbl .hide-sm { display: none; } .tbl table { font-size: 12px; } .tbl td, .tbl th { padding-left: 4px; padding-right: 4px; } }
+
+/* 多因子頁：正負分數顏色 */
+#factors-view td.pos, #factors-view span.pos { color: var(--long); }
+#factors-view td.neg, #factors-view span.neg { color: var(--short); }
+#factors-view .search { margin-bottom: 8px; }
