@@ -165,17 +165,17 @@ def mean_corr(rx, mx, ry, my, min_coins: int = 20) -> float:
     return float(np.mean(num[ok] / den[ok])) if ok.any() else np.nan
 
 
-def persistence(te, tr, rng, n_perm: int = N_PERM, mode: str = "raw") -> dict:
+def persistence(te, tr, rng, n_perm: int = N_PERM, mode: str = "raw", act_min=(100, 50), train_min: int = 20) -> dict:
     """te／tr：測試用（進場年）、訓練用（出場年）的 (n, sum, ss)。"""
     real, null, cov, sdy, w = [], [], [], [], []
     for y in YEARS:
         k = y - 2020
         n1, s1 = tr[0][:k].sum(0), tr[1][:k].sum(0)
         n2, s2 = te[0][k], te[1][k]
-        act = (n1.sum(1) >= 100) & (n2.sum(1) >= 50)
+        act = (n1.sum(1) >= act_min[0]) & (n2.sum(1) >= act_min[1])
         n1, s1, n2, s2 = n1[act], s1[act], n2[act], s2[act]
         with np.errstate(all="ignore"):
-            x = np.where(n1 >= 20, s1 / n1, np.nan)
+            x = np.where(n1 >= train_min, s1 / n1, np.nan)
             z = np.where(n2 >= 5, s2 / n2, np.nan)
             cx, cz = s1.sum(1) / n1.sum(1), s2.sum(1) / n2.sum(1)
         if mode == "coin":
@@ -194,8 +194,13 @@ def persistence(te, tr, rng, n_perm: int = N_PERM, mode: str = "raw") -> dict:
         cov.append(np.mean((x - np.nanmean(x, 0))[b] * (z - np.nanmean(z, 0))[b]))
         sdy.append(np.std((z - np.nanmean(z, 0))[b]))
         w.append(b.sum())
-    null = np.array(null).mean(0)
-    m = float(np.mean(real))
+    # 有的年份幣數不夠（算不出相關）就略過那一年；不可以讓空值混進 p
+    ok = np.isfinite(real)
+    if not ok.any():
+        raise ValueError("沒有任何一年的幣數足夠，不能下結論")
+    null = np.array(null)[ok].mean(0)
+    m = float(np.mean(np.array(real)[ok]))
+    cov, sdy, w = (np.array(v, float)[ok] for v in (cov, sdy, w))
     c = float(np.average(cov, weights=w))
     return {"corr": m, "by_year": dict(zip(map(str, YEARS), np.round(real, 3).tolist())), "null_lo": float(np.quantile(null, .025)),
             "null_hi": float(np.quantile(null, .975)), "p": float((1 + (null >= m).sum()) / (1 + len(null))),
@@ -323,6 +328,52 @@ def trait_pick(d, configs, nc) -> dict:
     return {"r": float(np.average(g.test_r, weights=g.test_n)), "train_r": float(g.train_r.mean()), "rows": g.round(3).to_dict("records")}
 
 
+def rescue(d, e, classes, nc, ns) -> dict:
+    """補充（看過主結果後加的）：整池在 2020～2023 賠錢的策略，有沒有只在某些幣／某類幣有效？
+
+    只用 2020～2023 挑「t ≥ 2、淨賺」的配對，看 2024 以後的淨 R。"""
+    h1, h2 = d["xm"] < 48, d["m"] >= 48
+    def agg(key, L):
+        return [[np.bincount(key[h], w, L) for w in (None, d["r"][h], d["r"][h].astype(float) ** 2)] for h in (h1, h2)]
+    (n, s, _), _ = agg(d["c"].astype(np.int64), nc)
+    lose = s / np.maximum(n, 1) < 0
+    out = {"losing_configs_h1": int(lose.sum())}
+    def line(a, b, cfg_of, nmin):
+        t = tstat(*a, nmin)
+        cand = (a[0] >= nmin) & lose[cfg_of]
+        p = cand & (t >= 2)
+        return {"tested": int(cand.sum()), "picked": int(p.sum()),
+                "before_r": a[1][p].sum() / a[0][p].sum(), "after_n": int(b[0][p].sum()), "after_r": b[1][p].sum() / b[0][p].sum(),
+                "after_r_not_picked": b[1][cand & ~p].sum() / b[0][cand & ~p].sum()}
+    L = nc * ns
+    a, b = agg(d["c"].astype(np.int64) * ns + d["s"], L)
+    out["by_coin"] = line(a, b, np.arange(L) // ns, 30)
+    pa, pb = [], []
+    for j in range(len(TRAITS)):
+        g = d["ter"][d["s"], d["m"], j].astype(np.int64)
+        a, b = agg(d["c"].astype(np.int64) * 4 + g + 1, nc * 4)
+        pa.append(a), pb.append(b)
+    a, b = ([np.concatenate([x[q].reshape(nc, 4)[:, 1:].ravel() for x in P]) for q in range(3)] for P in (pa, pb))
+    out["by_trait"] = line(a, b, np.tile(np.repeat(np.arange(nc), 3), len(TRAITS)), 300)
+    return out
+
+
+def live_traits(d, e, cfgs) -> pd.DataFrame:
+    """補充：實盤維加斯（2H+4H）在各特性組的淨 R，前後兩段；t 按月分群。"""
+    ix = np.isin(d["c"], np.flatnonzero(np.char.startswith(cfgs, "vegas_live|live")))
+    q = pd.DataFrame({"m": d["m"][ix], "r": d["r"][ix], "e": e[ix]})
+    ter = d["ter"][d["s"][ix], d["m"][ix]]
+    rows = []
+    for j, tn in enumerate(TRAITS):
+        for h, mk in (("2020-23", q.m < 48), ("2024+", q.m >= 48)):
+            x = q[mk].assign(g=ter[mk.to_numpy(), j])
+            p = x.pivot_table(index="m", columns="g", values="e")
+            v = (p[2] - p[0]).dropna()
+            rows.append({"trait": tn, "period": h, **{k: x[x.g == i].r.mean() for i, k in enumerate(("low", "mid", "high"))},
+                         "n_low": int((x.g == 0).sum()), "n_high": int((x.g == 2).sum()), "diff_t": v.mean() / (v.std() / np.sqrt(len(v)))})
+    return pd.DataFrame(rows)
+
+
 def load() -> dict:
     z = np.load(OUT / "trades.npz", allow_pickle=False)
     return {k: z[k] for k in z.files}
@@ -343,7 +394,7 @@ def run() -> dict:
         ix = np.flatnonzero(cls == c)
         res[f"T1_class_{c}"] = persistence([a[:, :, ix] for a in te_e], [a[:, :, ix] for a in tr_e], rng)
     live = np.flatnonzero(np.char.startswith(cfgs, "vegas_live|live"))
-    res["T1_vegas_live"] = persistence([a[:, :, live] for a in te_e], [a[:, :, live] for a in tr_e], rng)
+    res["T1_vegas_live"] = persistence([a[:, :, live] for a in te_e], [a[:, :, live] for a in tr_e], rng, act_min=(20, 5))
     res["T2_matched"], picks = matched(te_r, tr_r, rng, cfgs, syms)
     res["T2_top_third"], tt = top_third(te_r, tr_e, te_e, rng, cfgs, cls)
     tc = trait_cells(d, e, cls)
@@ -368,6 +419,9 @@ def run() -> dict:
         b_tr = [tr_e[0], tr_e[1] + tr_e[0] * fake]
         q = persistence(b_te, b_tr, rng, 200, "match")
         res[f"T5_inject_{size}"] = {k: q[k] for k in keys}
+    res["S_rescue"] = rescue(d, e, cls, nc, ns)
+    lt = live_traits(d, e, cfgs)
+    lt.round(4).to_csv(REP / "coin_fit_live_vegas_20270102.csv", index=False)
     REP.mkdir(parents=True, exist_ok=True)
     tc.round(4).to_csv(REP / "coin_fit_traits_20270102.csv", index=False)
     tt.round(4).to_csv(REP / "coin_fit_top_third_20270102.csv", index=False)

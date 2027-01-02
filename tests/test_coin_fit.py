@@ -1,6 +1,7 @@
 """research/coin_fit.py：檢驗本身要抓得到真的配對，沒有配對時不能亂說有。"""
 
 import numpy as np
+import pytest
 
 from research import coin_fit as cf
 
@@ -46,3 +47,10 @@ def test_matched_uses_only_past():
     _, picks = cf.matched(te, tr, np.random.default_rng(0), cfg, np.array([f"s{i}" for i in range(60)]))
     share = picks.assign(hit=picks.config == "c7").groupby("year").hit.mean()
     assert share[2023] < 0.2 and share[2024] > 0.9
+
+
+def test_no_coins_raises_instead_of_passing():
+    """幣數不夠時以前會算出 NaN 相關配上 p = 0.002，看起來像過關。"""
+    _, _, (te, tr) = _fake(0.0)
+    with pytest.raises(ValueError):
+        cf.persistence([a[:, :5] for a in te], [a[:, :5] for a in tr], np.random.default_rng(0), 20, "raw")
