@@ -1,0 +1,5 @@
+cfg,n,r_net,raw_p,family_p,failed,skipped,verdict
+TC,3158,0.14628,0.083101,1,family_p,baseline_corr,fail
+TU,336,-0.30782,0.99987,1,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,baseline_corr,fail
+EC,1383,-0.057536,0.82602,1,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,baseline_corr,fail
+EU,2554,-0.13382,1.0,1,family_p halves beats_control double_slippage plateau robust_drop_coins robust_drop_year robust_drop_days,baseline_corr,fail
