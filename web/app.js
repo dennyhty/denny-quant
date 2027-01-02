@@ -221,7 +221,15 @@ function renderStats() {
 function ladderHtml(s, price) {
   const t = s.track, d = dir(s);
   const kinds = new Set(t.events.map((e) => e.kind));
-  const rows = s.tps.map((p, k) => [`TP${k + 1}`, p, kinds.has(`TP${k + 1}`), "tp"]).reverse();
+  // 網站訊號資料約 15 分鐘才更新一次。持倉中的單，價格（即時價，或進場後 K 線的最高/最低）已經碰到的 TP 先標成已到
+  let best = price;
+  if (t.status === "OPEN" && chartData && chartData.symbol === s.symbol && chartData.interval === s.interval) {
+    for (const c of chartData.candles) {
+      if (c.time >= s.time / 1000) best = best == null ? (d > 0 ? c.high : c.low) : d > 0 ? Math.max(best, c.high) : Math.min(best, c.low);
+    }
+  }
+  const reached = (p) => t.status === "OPEN" && best != null && d * (best - p) >= 0;
+  const rows = s.tps.map((p, k) => [`TP${k + 1}`, p, kinds.has(`TP${k + 1}`) || reached(p), "tp"]).reverse();
   if (t.trailing) rows.unshift(["追蹤止損", t.stop, kinds.has("TRAIL_EXIT"), "be"]);
   const lim = !!(s.exit && s.exit.limit);
   if (s.tps.length > 1 || !lim) rows.push(["BE", t.be, kinds.has("BE_EXIT"), "be"]);
@@ -557,6 +565,7 @@ async function loadChart(interval, focusSignal) {
     return;
   }
   chartData = data;
+  if (interval === current.interval) renderLevels();
   const prec = decimals(current.price);
   candleSeries.applyOptions({ priceFormat: { type: "price", precision: prec, minMove: Math.pow(10, -prec) } });
   candleSeries.setData(data.candles.map((c) => ({ ...c, time: c.time + TZ_SHIFT })));
